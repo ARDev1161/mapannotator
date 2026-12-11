@@ -85,7 +85,7 @@ ZoneFeatures ZoneNode::features() const noexcept
     {
         double w = bbox_->width();
         double h = bbox_->height();
-        f.AR = (h > 1e-6) ? std::max(w, h) / std::min(w, h) : 1.0;
+        f.AR = (std::min(w,h) > 1e-6) ? std::max(w, h) / std::min(w, h) : 1.0;
     }
     else
         f.AR = 1.0;
@@ -118,6 +118,7 @@ NodePtr ZoneGraph::addNode(ZoneId id,
                            std::optional<AABB> bbox,
                            std::string label)
 {
+    if (auto existing = getNode(id)) return existing;
     auto node = std::make_shared<ZoneNode>(id, type, area, perimeter,
                                            centroid, std::move(contours),
                                            std::move(bbox), std::move(label));
@@ -142,6 +143,7 @@ bool ZoneGraph::removeNode(ZoneId id)
 
 bool ZoneGraph::connectZones(ZoneId a, ZoneId b, double width_m)
 {
+    if (a==b || !std::isfinite(width_m) || width_m<=0) return false;
     auto na = getNode(a);
     auto nb = getNode(b);
     if (!na || !nb) return false;
@@ -173,6 +175,7 @@ std::vector<NodePtr> ZoneGraph::allNodes() const
     std::vector<NodePtr> vec;
     vec.reserve(nodes_.size());
     for (auto& kv : nodes_) vec.push_back(kv.second);
+    std::sort(vec.begin(),vec.end(),[](const auto &a,const auto &b){return a->id()<b->id();});
     return vec;
 }
 
