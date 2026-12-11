@@ -24,7 +24,9 @@ def draw(spec):
         lab[y0:y1,x0:x1] = i
     for x0,y0,x1,y1,a,b in spec["doors"]:
         # Doorway is split in the middle of the wall thickness.
-        if x1-x0 < y1-y0:
+        ax0,ay0,ax1,ay1 = spec['zones'][a-1]
+        bx0,by0,bx1,by1 = spec['zones'][b-1]
+        if ax1 <= bx0 or bx1 <= ax0:
             mid = (x0+x1)//2
             lab[y0:y1,x0:mid] = a
             lab[y0:y1,mid:x1] = b
@@ -71,24 +73,29 @@ def ipa(root, source, revision):
     maps=source/"ipa_room_segmentation/common/files/test_maps"
     found=0
     for gt in sorted(maps.rglob("*_gt.png")):
-        image=gt.with_name(gt.stem[:-3]+".png")
-        if not image.is_file():
-            print("No exact image pair:",gt)
+        stem=gt.stem[:-3]
+        images=[gt.with_name(stem+suffix+'.png') for suffix in ('','_furnitures','_trashbins','_furnitures_trashbins','_trashbins_furnitures')]
+        images=[im for im in images if im.is_file() and not im.stem.endswith('_gt')]
+        if not images:
+            print('No exact image pair:',gt)
             continue
-        raw=cv2.imread(str(image),0); mask=cv2.imread(str(gt),0)
-        if raw is None or mask is None or raw.shape!=mask.shape:
-            raise ValueError(f"Invalid pair: {image} {gt}")
-        # Published reference consists of black separator lines in white free space.
-        # Keep separator pixels unlabeled; do not invent a semantic room type.
-        lab,n=ndimage.label(mask>=250, structure=ndimage.generate_binary_structure(2,1))
-        if n<1 or n>=65535: raise ValueError(f"Invalid truth component count: {gt}: {n}")
-        lab[raw<250]=0
-        save(root,"ipa/"+str(image.relative_to(maps).with_suffix("")).replace("/","__"),
-             raw,lab,{"resolution":0.05,"resolution_note":"assumed; verify per map",
-             "source":"https://github.com/ipa320/ipa_coverage_planning",
-             "revision":revision,"reference":str(gt.relative_to(source)),
-             "review":"external reference; separator pixels excluded"})
-        found+=1
+        for image in images:
+            specific=image.with_name(image.stem+'_gt.png')
+            if specific.exists() and specific!=gt: continue
+            raw=cv2.imread(str(image),0); mask=cv2.imread(str(gt),0)
+            if raw is None or mask is None or raw.shape!=mask.shape:
+                raise ValueError(f"Invalid pair: {image} {gt}")
+            # Published reference consists of black separator lines in white free space.
+            # Keep separator pixels unlabeled; do not invent a semantic room type.
+            lab,n=ndimage.label(mask>=250, structure=ndimage.generate_binary_structure(2,1))
+            if n<1 or n>=65535: raise ValueError(f"Invalid truth component count: {gt}: {n}")
+            lab[raw<250]=0
+            save(root,"ipa/"+str(image.relative_to(maps).with_suffix("")).replace("/","__"),
+                 raw,lab,{"resolution":0.05,"resolution_note":"assumed; verify per map",
+                 "source":"https://github.com/ipa320/ipa_coverage_planning",
+                 "revision":revision,"reference":str(gt.relative_to(source)),
+                 "review":"external reference; separator pixels excluded"})
+            found+=1
     if not found: raise RuntimeError("No paired IPA ground-truth maps found; inspect source tree")
     print("IPA pairs:",found)
 
