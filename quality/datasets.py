@@ -1,0 +1,102 @@
+"""Create original-coordinate, editable ground-truth maps independently of MapAnnotator."""
+import argparse
+import json
+from pathlib import Path
+import cv2
+import numpy as np
+from scipy import ndimage
+
+HERE = Path(__file__).resolve().parent
+
+def save(root, name, raw, labels, meta):
+    out = root / name
+    out.mkdir(parents=True, exist_ok=True)
+    for file, data in [("input.pgm", raw), ("truth.png", labels.astype(np.uint16))]:
+        if not cv2.imwrite(str(out / file), data):
+            raise IOError(file)
+    (out / "input.yaml").write_text(f"resolution: {meta['resolution']}\norigin: [0, 0, 0]\n")
+    (out / "meta.json").write_text(json.dumps(meta, indent=2))
+
+def draw(spec):
+    w,h = spec["size"]
+    lab = np.zeros((h,w), np.uint16)
+    for i,(x0,y0,x1,y1) in enumerate(spec["zones"],1):
+        lab[y0:y1,x0:x1] = i
+    for x0,y0,x1,y1,a,b in spec["doors"]:
+        # Doorway is split in the middle of the wall thickness.
+        if x1-x0 < y1-y0:
+            mid = (x0+x1)//2
+            lab[y0:y1,x0:mid] = a
+            lab[y0:y1,mid:x1] = b
+        else:
+            mid = (y0+y1)//2
+            lab[y0:mid,x0:x1] = a
+            lab[mid:y1,x0:x1] = b
+    for a,b in spec.get("join",[]):
+        lab[lab == b] = a
+    for x0,y0,x1,y1 in spec.get("obstacles",[]):
+        lab[y0:y1,x0:x1] = 0
+    raw = np.where(lab > 0,255,0).astype(np.uint8)
+    return raw,lab
+
+def synthetic(root):
+    for spec in json.loads((HERE/"layouts.json").read_text()):
+        raw,lab = draw(spec)
+        meta = {"resolution":0.05,"source":"authored layout", "review":"draft",
+                "types":{str(i):spec["types"][i-1] for i in np.unique(lab).tolist() if i}}
+        save(root, "synthetic/"+spec["id"], raw,lab,meta)
+        if spec["id"] not in {"office_corridor","apartment","furnished_office","l_shaped_room"}:
+            continue
+        for angle in [17,-32]:
+            # Pad to avoid cutting corners; rotate both input and independent truth.
+            r=np.pad(raw,100); l=np.pad(lab,100)
+            affine=cv2.getRotationMatrix2D((r.shape[1]/2,r.shape[0]/2),angle,1)
+            r=cv2.warpAffine(r,affine,r.shape[::-1],flags=cv2.INTER_NEAREST)
+            l=cv2.warpAffine(l,affine,l.shape[::-1],flags=cv2.INTER_NEAREST)
+            save(root,f"synthetic/{spec['id']}_rot{angle}",r,l,meta)
+        for scale in [0.5,2.0]:
+            r=cv2.resize(raw,None,fx=scale,fy=scale,interpolation=cv2.INTER_NEAREST)
+            l=cv2.resize(lab,None,fx=scale,fy=scale,interpolation=cv2.INTER_NEAREST)
+            save(root,f"synthetic/{spec['id']}_scale{scale}",r,l,{**meta,"resolution":0.05/scale})
+        rng=np.random.default_rng(42)
+        r=raw.copy()
+        idx=rng.choice(np.flatnonzero(lab),size=max(1,int(np.count_nonzero(lab)*0.003)),replace=False)
+        r.flat[idx]=0
+        # Unknown is distinct from occupied; reference retains intended room geometry.
+        unknown=(lab==0)&(ndimage.distance_transform_edt(lab==0)>12)
+        r[unknown]=205
+        save(root,f"synthetic/{spec['id']}_noise_unknown",r,lab,meta)
+
+def ipa(root, source, revision):
+    maps=source/"ipa_room_segmentation/common/files/test_maps"
+    found=0
+    for gt in sorted(maps.rglob("*_gt.png")):
+        image=gt.with_name(gt.stem[:-3]+".png")
+        if not image.is_file():
+            print("No exact image pair:",gt)
+            continue
+        raw=cv2.imread(str(image),0); mask=cv2.imread(str(gt),0)
+        if raw is None or mask is None or raw.shape!=mask.shape:
+            raise ValueError(f"Invalid pair: {image} {gt}")
+        # Published reference consists of black separator lines in white free space.
+        # Keep separator pixels unlabeled; do not invent a semantic room type.
+        lab,n=ndimage.label(mask>=250, structure=ndimage.generate_binary_structure(2,1))
+        if n<1 or n>=65535: raise ValueError(f"Invalid truth component count: {gt}: {n}")
+        lab[raw<250]=0
+        save(root,"ipa/"+str(image.relative_to(maps).with_suffix("")).replace("/","__"),
+             raw,lab,{"resolution":0.05,"resolution_note":"assumed; verify per map",
+             "source":"https://github.com/ipa320/ipa_coverage_planning",
+             "revision":revision,"reference":str(gt.relative_to(source)),
+             "review":"external reference; separator pixels excluded"})
+        found+=1
+    if not found: raise RuntimeError("No paired IPA ground-truth maps found; inspect source tree")
+    print("IPA pairs:",found)
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("out",type=Path)
+    p.add_argument("--ipa",type=Path)
+    p.add_argument("--revision",default="unspecified")
+    a=p.parse_args()
+    synthetic(a.out)
+    if a.ipa: ipa(a.out,a.ipa,a.revision)
