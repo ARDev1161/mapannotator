@@ -1,0 +1,87 @@
+name: Segmentation quality
+on:
+  push:
+    branches: ['test/segmentation-quality-ci']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: Fail on provisional quality thresholds
+        type: boolean
+        default: false
+      ipa_ref:
+        description: IPA dataset Git ref (recorded in artifacts)
+        type: string
+        default: noetic_dev
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [synthetic, ipa]
+    env:
+      MAPANNOTATOR_HEADLESS: '1'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and evaluation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopencv-dev libyaml-cpp-dev python3-opencv python3-numpy python3-scipy
+      - name: Validate metrics
+        run: python3 -m unittest discover -s quality -p 'test_*.py'
+      - name: Build untouched CLI
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/vanilla" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/vanilla" -j2
+      - name: Build quality-instrumented temporary checkout
+        run: |
+          mkdir -p "$RUNNER_TEMP/quality-src"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/quality-src"
+          python3 quality/instrument.py main.cpp "$RUNNER_TEMP/quality-src/main.cpp"
+          cmake -S "$RUNNER_TEMP/quality-src" -B "$RUNNER_TEMP/quality-build" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/quality-build" -j2
+      - name: Generate or import references
+        env:
+          IPA_REF: ${{ inputs.ipa_ref || 'noetic_dev' }}
+        run: |
+          if [ "${{ matrix.suite }}" = ipa ]; then
+            git clone --filter=blob:none --no-checkout https://github.com/ipa320/ipa_coverage_planning.git "$RUNNER_TEMP/ipa"
+            git -C "$RUNNER_TEMP/ipa" sparse-checkout init --cone
+            git -C "$RUNNER_TEMP/ipa" sparse-checkout set ipa_room_segmentation/common/files/test_maps
+            git -C "$RUNNER_TEMP/ipa" checkout --detach "$IPA_REF"
+            python3 quality/datasets.py dataset --ipa "$RUNNER_TEMP/ipa" --revision "$(git -C "$RUNNER_TEMP/ipa" rev-parse HEAD)"
+            rm -rf dataset/synthetic
+          else
+            python3 quality/datasets.py dataset
+          fi
+      - name: Evaluate
+        env:
+          STRICT: ${{ inputs.strict || false }}
+        run: |
+          args=()
+          if [ "$STRICT" = true ]; then args+=(--strict); fi
+          python3 quality/evaluate.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --dataset dataset --out results "${args[@]}"
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f results/summary.csv ]; then
+            echo '## Quality results (see artifact for images)' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Read summary.csv and index.html in the quality artifact.' >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+            head -n 30 results/summary.csv >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-${{ matrix.suite }}
+          path: |
+            results/
+            dataset/
+          if-no-files-found: warn
+          retention-days: 14
