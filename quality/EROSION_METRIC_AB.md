@@ -186,3 +186,42 @@ rooms, wide door, and the four named IPA controls. Trace lines are
 repeatable modulo line order. As a seedless check, Lab C iteration 16 /
 seed 11 includes a 2129-pixel child with zero pending seeds. The full
 authored and IPA corpora were not replayed for this trace extension.
+
+## Controlled ablation: Harris corner suppression before seed selection
+
+As a separate diagnostic, replace the seed-stage translation unit with
+`python3 quality/instrument_seed_corners.py segmentation/labelmapping.cpp labelmapping.probe.cpp`
+and compile with that file in **place of** `segmentation/labelmapping.cpp`
+(with the original `segmentation` include directory). Set
+`MAPANNOTATOR_DISABLE_CORNER_PROBE=1` for the candidate and leave it unset
+for the control. The switch bypasses only the call that paints small
+circles around Harris corners before the seed distance transform. It does
+not change the occupancy mask used for partition/room output, aligner,
+dilation, fallback, references, or any deployed option.
+On the ten replay cases, the switch-off build is byte-identical to stock
+for label rasters and graphs on both runs.
+
+| Case | Stock mIoU / zones | No circles mIoU / zones |
+|---|---:|---:|
+| L +17° | .54222 / 2 | .98846 / 1 |
+| L −32° | .65155 / 2 | .98824 / 1 |
+| Furnished office at half raster scale (2 reference rooms) | .80366 / 5 | .25870 / 1 |
+| Lab A furnished | .54888 / 34 | .54187 / 46 |
+| NLB furnished | .75269 / 54 | .72636 / 50 |
+| Lab C | .08068 / 19 | .07695 / 17 |
+| Office I furnished | .88959 / 32 | .90239 / 31 |
+
+Across the 32 authored maps, mean mIoU rises .927067 → .937405 and
+room-only gates 17 → 21, but the half-scale office merges its two actual
+rooms and adds a miss (0 → 1). Lab A adds two misses, NLB and Lab C each
+add one. The tests are repeated on the same cases, not held-out evidence
+of a deployable change. The score is not strict portal acceptance.
+
+The recovery paths differ: +17° now falls back to one flood from seed 1;
+−32° extracts one early area (iteration 8), then seed 1 is blocked.
+Both finish with only one zone. Turning off the corner circles is
+therefore a causal intervention on these two examples, **not a general
+fix**. Next compare the precursor peak clusters and seed admission at
+matched room interiors across raster scales (especially the failing
+furnished office), then test a scale/geometry-aware criterion without
+tuning it to L-room angles. No defaults are changed here.
