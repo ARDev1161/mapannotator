@@ -1,0 +1,17 @@
+{
+  "revision": "986c18384ed884dadd3bc857cd0c47c13b7d4716",
+  "resolution_m_assumed": 0.05,
+  "matching": {"center_m": 0.22, "bearing_deg": 15},
+  "maps": [
+    {"file":"Freiburg52_scan.png","git_blob":"ec433098cd014804ac3d928572f0fc2045956355",
+     "openings":[["upper-a",132,122,90],["upper-b",226,122,90],["upper-c",327,122,90]],
+     "negative":[["open-hallway",270,148]]},
+    {"file":"lab_c_scan_trashbins.png","git_blob":"b2c90ba9161a2a1c41d69f46de276d6167c1cf27",
+     "openings":[["upper-middle",297,180,90],["upper-right",383,180,90]],
+     "negative":[["open-hallway",325,303]]},
+    {"file":"office_i_furnitures.png","git_blob":"75b0e79d170de94f3ae89454adb0edb1b388db04",
+     "openings":[["west-wing",338,1816,0],["east-wing",1308,1816,0],
+                 ["upper-aisle-left",780,470,0],["upper-aisle-right",860,470,0]],
+     "negative":[["open-aisle",820,483],["open-aisle-lower",820,844]]}
+  ]
+}
