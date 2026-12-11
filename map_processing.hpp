@@ -5,6 +5,7 @@
 #include <vector>
 #include <unordered_map>
 
+#include "config.hpp"
 #include "mapgraph/zonegraph.hpp"
 #include "segmentation/labelmapping.hpp"
 #include "segmentation/segmentation.hpp"
@@ -26,6 +27,10 @@ struct SegmentationParams
     double threshold = 0.5;       ///< Threshold used after Gaussian blur (0..1 scale).
     double seedClearancePx = 0.0; ///< minimal distance from seeds to obstacles (pixels)
 };
+
+/** Shared CLI/ROS seed generation. Morphology affects seeds, not zone coverage. */
+LabelsInfo computePipelineSeeds(const cv::Mat1b &rank, const DilateConfig &config,
+                                const SegmentationParams &params);
 
 /**
  * @brief Segment free space into zones using Gaussian thresholding or downsampled seeds.
