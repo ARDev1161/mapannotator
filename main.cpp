@@ -48,6 +48,19 @@ int main(int argc, char** argv)
     }
     std::cout << "Loaded config from: " << configFile << std::endl;
 
+    if (config["alignment"] && config["alignment"]["enable"])
+        segmenterConfig.alignmentConfig.enable = config["alignment"]["enable"].as<bool>();
+    if (config["denoise"]) {
+        auto d = config["denoise"];
+        if (d["rank_binary_threshold"]) segmenterConfig.denoiseConfig.rankBinaryThreshold = d["rank_binary_threshold"].as<double>();
+        if (d["comp_out_min_area_m2"]) segmenterConfig.denoiseConfig.compOutMinAreaM2 = d["comp_out_min_area_m2"].as<double>();
+        if (d["comp_in_min_area_m2"]) segmenterConfig.denoiseConfig.compInMinAreaM2 = d["comp_in_min_area_m2"].as<double>();
+    }
+    if (config["dilate"]) {
+        auto d = config["dilate"];
+        if (d["kernel_size"]) segmenterConfig.dilateConfig.kernelSize = d["kernel_size"].as<int>();
+        if (d["iterations"]) segmenterConfig.dilateConfig.iterations = d["iterations"].as<int>();
+    }
     if (config["segmentation"])
     {
         auto segNode = config["segmentation"];
@@ -106,6 +119,12 @@ int main(int argc, char** argv)
         map_origin = {0.0, 0.0, 0.0};
     }
 
+    if (!std::isfinite(resolution) || resolution <= 0 ||
+        !std::all_of(map_origin.begin(), map_origin.end(), [](double v){ return std::isfinite(v); })) {
+        std::cerr << "Invalid map metadata" << std::endl;
+        return 1;
+    }
+
     // Загружаем карту (PGM) в оттенках серого
     cv::Mat raw = cv::imread(pgmFile, cv::IMREAD_GRAYSCALE);
     if(raw.empty()){
@@ -135,7 +154,6 @@ int main(int argc, char** argv)
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
                                                        aligned,
                                                        segmenterConfig.alignmentConfig);
-    mapInfo.theta += alignmentAngle;
 
     if (aligned.empty())
         aligned = raw8u.clone();
@@ -146,21 +164,8 @@ int main(int argc, char** argv)
     auto [rank, cropInfo] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                     segmenterConfig.denoiseConfig,
                                                                     mapInfo.resolution);
-    {
-        // Crop shifts the origin by removed left/bottom margins; apply to mapInfo.
-        int newWidth  = aligned.cols - cropInfo.left - cropInfo.right;
-        int newHeight = aligned.rows - cropInfo.top  - cropInfo.bottom;
-        if (newWidth > 0 && newHeight > 0) {
-            double dx = cropInfo.left   * mapInfo.resolution;
-            double dy = cropInfo.bottom * mapInfo.resolution;
-            double c  = std::cos(mapInfo.theta);
-            double s  = std::sin(mapInfo.theta);
-            mapInfo.originX += dx * c - dy * s;
-            mapInfo.originY += dx * s + dy * c;
-            mapInfo.width  = rank.cols;
-            mapInfo.height = rank.rows;
-        }
-    }
+    mapInfo = alignedCropMapInfo(mapInfo, alignmentAngle, cropInfo.left,
+                                 cropInfo.top, rank.cols, rank.rows);
     rank.convertTo(out, CV_8U, 255);
     showMatDebug("Denoised Map", out);
 
@@ -171,8 +176,15 @@ int main(int argc, char** argv)
     segParams.threshold = 0.5;
     segParams.seedClearancePx = seedClearancePx;
 
-    // Получение меток
-    LabelsInfo labels = LabelMapping::computeLabels(rank, /*invert=*/false);
+    if (config["segmentation"]) {
+        auto s = config["segmentation"];
+        if (s["max_iter"]) segParams.maxIter = s["max_iter"].as<int>();
+        if (s["sigma_step"]) segParams.sigmaStep = s["sigma_step"].as<double>();
+        if (s["threshold"]) segParams.threshold = s["threshold"].as<double>();
+    }
+
+    // Shared seed generation; segment the full free mask, not the eroded mask.
+    LabelsInfo labels = computePipelineSeeds(rank, segmenterConfig.dilateConfig, segParams);
 
     // Этап сегментации
     auto zones = segmentByGaussianThreshold(rank, labels, segParams);
