@@ -719,6 +719,39 @@ LabelsInfo computePipelineSeeds(const cv::Mat1b &rank, const DilateConfig &cfg,
   return LabelMapping::computeLabels(seeds,0,params.seedClearancePx);
 }
 
+// A seed restored after failed isolation can survive as a one-cell zone in
+// the middle of an already covered room. Reassign such cells geodesically,
+// but keep truly disconnected cells (and seed-only components).
+static void reassignSingletonFragments(const cv::Mat1b &free255,
+                                       std::vector<ZoneMask> &zones) {
+  std::vector<size_t> singletons;
+  for (size_t i = 0; i < zones.size(); ++i)
+    if (cv::countNonZero(zones[i].mask) == 1) singletons.push_back(i);
+  if (singletons.empty() || singletons.size() == zones.size()) return;
+
+  cv::Mat1b occupancy = ~free255;
+  std::vector<ZoneMask> established, withheld;
+  size_t next = 0;
+  for (size_t i = 0; i < zones.size(); ++i) {
+    if (next < singletons.size() && singletons[next] == i) {
+      withheld.push_back(std::move(zones[i]));
+      ++next;
+    } else {
+      occupancy.setTo(255, zones[i].mask);
+      established.push_back(std::move(zones[i]));
+    }
+  }
+  attachPixelsToNearestZone(occupancy, established);
+  for (auto &zone : withheld) {
+    std::vector<cv::Point> points;
+    cv::findNonZero(zone.mask, points);
+    if (!occupancy(points.front())) established.push_back(std::move(zone));
+  }
+  std::sort(established.begin(), established.end(),
+            [](const auto &a, const auto &b) { return a.label < b.label; });
+  zones = std::move(established);
+}
+
 // Always enforce non-overlap, 4-connected ownership and free-space coverage.
 static void finalizeZones(const cv::Mat1b &free255, const LabelsInfo &labels,
                           std::vector<ZoneMask> &zones, double clearancePx) {
@@ -888,6 +921,7 @@ segmentByGaussianThreshold(const cv::Mat1b &inputBinary, LabelsInfo &labels,
 
   }
   finalizeZones(src255,labels,allZones,params.seedClearancePx);
+  reassignSingletonFragments(src255, allZones);
   labels = buildLabelsFromZones(allZones);
   return allZones;
 }

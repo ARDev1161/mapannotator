@@ -52,6 +52,9 @@ jobs:
           python3 quality/instrument.py main.cpp "$RUNNER_TEMP/quality-src/main.cpp"
           cmake -S "$RUNNER_TEMP/quality-src" -B "$RUNNER_TEMP/quality-build" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/quality-build" -j2
+      - name: Check zone topology on annotated fixtures
+        if: matrix.suite == 'synthetic'
+        run: python3 quality/check_cli_topology.py "$RUNNER_TEMP/quality-build/mapannotator"
       - name: Generate or import references
         env:
           IPA_REF: ${{ inputs.ipa_ref || 'noetic_dev' }}
