@@ -34,7 +34,7 @@ jobs:
       - name: Install build and evaluation dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libopencv-dev libyaml-cpp-dev python3-opencv python3-numpy python3-scipy
+          sudo apt-get install -y libopencv-dev libyaml-cpp-dev python3-opencv python3-numpy python3-scipy python3-skimage
       - name: Validate metrics
         run: python3 -m unittest discover -s quality -p 'test_*.py'
       - name: Geometry and graph regression tests
