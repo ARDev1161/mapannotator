@@ -66,9 +66,9 @@ rules:
     expr:  "AR >= 3 and C < 0.25 and N >= 2"
 
   - name: NarrowConnectorRule
-    priority: 95
+    priority: 105
     type: "Passage.NarrowConnector"
-    expr:  "CorridorRule and w_avg < 2"
+    expr:  "AR >= 3 and C < 0.25 and N >= 2 and w_avg < 2"
 
   - name: DoorAreaRule
     priority: 90
