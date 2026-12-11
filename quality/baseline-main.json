@@ -1,0 +1,326 @@
+{
+  "commit": "df99339bdf48bbe2b44a4e5f82a76d6c028ff6ef",
+  "run": 48698329513,
+  "cases": {
+    "synthetic/apartment": {
+      "miou": 0.8438816664316936,
+      "pq": 0.8438816664316936,
+      "coverage": 1,
+      "boundary_f1": 0.22257350616503316,
+      "obstacle_leakage": 0.009874453378473692,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.317
+    },
+    "synthetic/apartment_noise_unknown": {
+      "miou": 0.8455166495634617,
+      "pq": 0.8455166495634617,
+      "coverage": 0.999900270693831,
+      "boundary_f1": 0.20720102030805454,
+      "obstacle_leakage": 0.009875428523059126,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.316
+    },
+    "synthetic/apartment_rot-32": {
+      "miou": 0.9784778159616234,
+      "pq": 0.9784778159616234,
+      "coverage": 0.9836189336638036,
+      "boundary_f1": 0.8277003724651676,
+      "obstacle_leakage": 0.00010136113524471474,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.214
+    },
+    "synthetic/apartment_rot17": {
+      "miou": 0.9803445201987239,
+      "pq": 0.9803445201987239,
+      "coverage": 0.9837579073345871,
+      "boundary_f1": 0.9759647610839797,
+      "obstacle_leakage": 0.00015928409041544186,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.214
+    },
+    "synthetic/apartment_scale0.5": {
+      "miou": 0.8620342487683205,
+      "pq": 0.8620342487683205,
+      "coverage": 1,
+      "boundary_f1": 0.42767295597484273,
+      "obstacle_leakage": 0.009873060648801129,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.215
+    },
+    "synthetic/apartment_scale2.0": {
+      "miou": 0.8337813547304108,
+      "pq": 0.8337813547304108,
+      "coverage": 1,
+      "boundary_f1": 0.09219858156028368,
+      "obstacle_leakage": 0.009874453378473692,
+      "graph_f1": 0.9090909090909091,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.515
+    },
+    "synthetic/disconnected": {
+      "miou": 0,
+      "pq": 0,
+      "coverage": 0,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.064
+    },
+    "synthetic/furnished_office": {
+      "miou": 0.6137447215623822,
+      "pq": 0.3068723607811911,
+      "coverage": 1,
+      "boundary_f1": 0.17445482866043613,
+      "obstacle_leakage": 0,
+      "graph_f1": 0.33333333333333337,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.165
+    },
+    "synthetic/furnished_office_noise_unknown": {
+      "miou": 0.779691251005467,
+      "pq": 0.4455378577174097,
+      "coverage": 0.9998381689978038,
+      "boundary_f1": 0.2058823529411765,
+      "obstacle_leakage": 0,
+      "graph_f1": 0.33333333333333337,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.166
+    },
+    "synthetic/furnished_office_rot-32": {
+      "miou": 0.9790903260280401,
+      "pq": 0.9790903260280401,
+      "coverage": 0.9806327855970788,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0.00007069802516849696,
+      "graph_f1": 1,
+      "overlap_pixels": 47,
+      "runtime_sec": 0.164
+    },
+    "synthetic/furnished_office_rot17": {
+      "miou": 0.8149671372958911,
+      "pq": 0.5433114248639274,
+      "coverage": 0.9805122751860927,
+      "boundary_f1": 0.18031247332024244,
+      "obstacle_leakage": 0.00009429736674603362,
+      "graph_f1": 0.5,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.165
+    },
+    "synthetic/furnished_office_scale0.5": {
+      "miou": 0.809505367459375,
+      "pq": 0.5396702449729166,
+      "coverage": 1,
+      "boundary_f1": 0.3146067415730337,
+      "obstacle_leakage": 0,
+      "graph_f1": 0.5,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.064
+    },
+    "synthetic/furnished_office_scale2.0": {
+      "miou": 0.700495966791679,
+      "pq": 0.40028340959524517,
+      "coverage": 1,
+      "boundary_f1": 0.21455938697318008,
+      "obstacle_leakage": 0,
+      "graph_f1": 0.4,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.316
+    },
+    "synthetic/l_shaped_room": {
+      "miou": 1,
+      "pq": 1,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.266
+    },
+    "synthetic/l_shaped_room_noise_unknown": {
+      "miou": 1,
+      "pq": 1,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.264
+    },
+    "synthetic/l_shaped_room_rot-32": {
+      "miou": 0.6495363646519942,
+      "pq": 0.4330242431013294,
+      "coverage": 0.9899489022404402,
+      "boundary_f1": 0,
+      "obstacle_leakage": 0.005275481705080825,
+      "graph_f1": 0,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.216
+    },
+    "synthetic/l_shaped_room_rot17": {
+      "miou": 0.5909613067720153,
+      "pq": 0.39397420451467685,
+      "coverage": 0.9894668838829279,
+      "boundary_f1": 0,
+      "obstacle_leakage": 0.002802468436845383,
+      "graph_f1": 0,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.215
+    },
+    "synthetic/l_shaped_room_scale0.5": {
+      "miou": 1,
+      "pq": 1,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.166
+    },
+    "synthetic/l_shaped_room_scale2.0": {
+      "miou": 1,
+      "pq": 1,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.867
+    },
+    "synthetic/long_corridor": {
+      "miou": 0.9996289135107631,
+      "pq": 0.9996289135107631,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.265
+    },
+    "synthetic/narrow_door": {
+      "miou": 0.9992014905509715,
+      "pq": 0.9992014905509715,
+      "coverage": 0.9992901508429459,
+      "boundary_f1": 0,
+      "obstacle_leakage": 0.00008878629139660837,
+      "graph_f1": 0,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.064
+    },
+    "synthetic/office_corridor": {
+      "miou": 0.9925596032708511,
+      "pq": 0.9925596032708511,
+      "coverage": 1,
+      "boundary_f1": 0.5285714285714286,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.315
+    },
+    "synthetic/office_corridor_noise_unknown": {
+      "miou": 0.992530055652399,
+      "pq": 0.992530055652399,
+      "coverage": 0.9999697214372224,
+      "boundary_f1": 0.5285714285714286,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.316
+    },
+    "synthetic/office_corridor_rot-32": {
+      "miou": 0.9809218094345953,
+      "pq": 0.8407901223725103,
+      "coverage": 0.9851434684752879,
+      "boundary_f1": 0.8384646019054621,
+      "obstacle_leakage": 0.00003073392615662009,
+      "graph_f1": 0.5,
+      "overlap_pixels": 184,
+      "runtime_sec": 0.215
+    },
+    "synthetic/office_corridor_rot17": {
+      "miou": 0.9818485733928243,
+      "pq": 0.9818485733928243,
+      "coverage": 0.9851134907098089,
+      "boundary_f1": 0.9292068475741945,
+      "obstacle_leakage": 0.000020489703923778303,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.215
+    },
+    "synthetic/office_corridor_scale0.5": {
+      "miou": 0.9877153785510341,
+      "pq": 0.9877153785510341,
+      "coverage": 0.9893419459023012,
+      "boundary_f1": 0,
+      "obstacle_leakage": 0.0014668731154755114,
+      "graph_f1": 0,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.064
+    },
+    "synthetic/office_corridor_scale2.0": {
+      "miou": 0.9916290464494363,
+      "pq": 0.9916290464494363,
+      "coverage": 1,
+      "boundary_f1": 0.5105059878057668,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.541
+    },
+    "synthetic/single_room": {
+      "miou": 0,
+      "pq": 0,
+      "coverage": 0,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.064
+    },
+    "synthetic/t_junction": {
+      "miou": 0.9990663907487403,
+      "pq": 0.8325553256239502,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 0.4,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.341
+    },
+    "synthetic/two_rooms": {
+      "miou": 0.9985888156671582,
+      "pq": 0.9985888156671582,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.166
+    },
+    "synthetic/warehouse_columns": {
+      "miou": 1,
+      "pq": 1,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.265
+    },
+    "synthetic/wide_door": {
+      "miou": 0.9973718745683106,
+      "pq": 0.9973718745683106,
+      "coverage": 1,
+      "boundary_f1": 1,
+      "obstacle_leakage": 0,
+      "graph_f1": 1,
+      "overlap_pixels": 0,
+      "runtime_sec": 0.165
+    }
+  }
+}
