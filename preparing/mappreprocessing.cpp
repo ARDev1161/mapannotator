@@ -377,34 +377,15 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     cv::Mat binaryForCrop8u;
     binaryForCrop.convertTo(binaryForCrop8u, CV_8U);
 
-    // Кадрируем по наибольшему контуру, чтобы отсечь пустые поля без ручного padding.
-    auto cropByLargestContour = [](const cv::Mat &binary) -> Segmentation::CropInfo
-    {
-        CV_Assert(binary.type() == CV_8UC1);
-        std::vector<std::vector<cv::Point>> contours;
-        cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-        double bestArea = 0.0;
-        cv::Rect best;
-        for (const auto &c : contours)
-        {
-            double area = cv::contourArea(c);
-            if (area > bestArea)
-            {
-                bestArea = area;
-                best = cv::boundingRect(c);
-            }
-        }
-        if (bestArea <= 0.0)
-            return {};
-
-        Segmentation::CropInfo info;
-        info.left   = best.x;
-        info.top    = best.y;
-        info.right  = binary.cols - (best.x + best.width);
-        info.bottom = binary.rows - (best.y + best.height);
-        return info;
-    };
-    Segmentation::CropInfo cropInfo = cropByLargestContour(binaryForCrop8u);
+    // Retain every free-space component, including disconnected rooms.
+    Segmentation::CropInfo cropInfo{};
+    std::vector<cv::Point> freePixels;
+    cv::findNonZero(binaryForCrop8u, freePixels);
+    if (!freePixels.empty()) {
+        const auto box = cv::boundingRect(freePixels);
+        cropInfo = {box.x, box.y, binaryForCrop8u.cols - box.br().x,
+                    binaryForCrop8u.rows - box.br().y};
+    }
 
     // Освобождаем память, если необходимо.
     // Обрезаем исходное изображение до ROI.
