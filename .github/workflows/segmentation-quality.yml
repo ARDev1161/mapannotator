@@ -1,7 +1,7 @@
 name: Segmentation quality
 on:
   push:
-    branches: ['test/segmentation-quality-ci']
+    branches: ['test/segmentation-quality-ci', 'fix/segmentation-geometry-quality']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -34,6 +34,10 @@ jobs:
           sudo apt-get install -y libopencv-dev libyaml-cpp-dev python3-opencv python3-numpy python3-scipy
       - name: Validate metrics
         run: python3 -m unittest discover -s quality -p 'test_*.py'
+      - name: Geometry and graph regression tests
+        run: |
+          c++ -std=c++17 -I. quality/test_geometry.cpp mapgraph/zonegraph.cpp $(pkg-config --cflags --libs opencv4) -o "$RUNNER_TEMP/test_geometry"
+          "$RUNNER_TEMP/test_geometry"
       - name: Build untouched CLI
         run: |
           cmake -S . -B "$RUNNER_TEMP/vanilla" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
@@ -54,6 +58,7 @@ jobs:
             git -C "$RUNNER_TEMP/ipa" sparse-checkout init --cone
             git -C "$RUNNER_TEMP/ipa" sparse-checkout set ipa_room_segmentation/common/files/test_maps
             git -C "$RUNNER_TEMP/ipa" checkout --detach "$IPA_REF"
+            find "$RUNNER_TEMP/ipa/ipa_room_segmentation/common/files/test_maps" -type f | head -n 80 || true
             python3 quality/datasets.py dataset --ipa "$RUNNER_TEMP/ipa" --revision "$(git -C "$RUNNER_TEMP/ipa" rev-parse HEAD)"
             rm -rf dataset/synthetic
           else
