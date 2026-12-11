@@ -95,3 +95,29 @@ the still-active component back to the previous iteration. Separate an
 actual component split from a component becoming single-seeded because
 a competing centroid was covered. This is a diagnosable event distinct
 from either corner geometry or an output seam.
+
+## Follow-up: tracked seed ancestry
+
+In a separate diagnostic build of the same stock CLI, instrument
+`map_processing.cpp` with `quality/instrument_seed_lineage.py` **instead**
+of the erosion A/B generator. It logs whether each still-pending seed in
+the selected seed's immediately prior four-connected component stayed in
+the same component, reached a separate component, or moved outside the
+eroded foreground. The word `gone` means its original coordinate is
+outside that foreground, not that its physical room vanished.
+
+| Case | Iteration | Accepted seed / pixels | Previous peer now gone |
+|---|---:|---:|---:|
+| L room +17° | 33 | 3 / 3531 | 2 |
+| L room −32° | 31 | 3 / 5059 | 2 |
+| Lab A furnished, genuine reference 10 | 31 | 23 / 10288 | 28 |
+| NLB furnished, genuine reference 55 | 49 | 71 / 2163 | 83 |
+
+For both L rooms the traced prediction PNG is byte-identical to stock.
+The four listed events agree across repeats. The algorithm admits both
+the false lobes and genuine late rooms as the competing seed disappears
+from their previous component. Reject a blanket “wait if a peer was
+lost” rule. Rather than relying on a pixel coordinate surviving an
+erosion, the next useful diagnostic is overlap of the **actual** child
+components with their parent, including children that no longer have a
+seed. Count surviving free-space branches, not just surviving markers.
