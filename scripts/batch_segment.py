@@ -140,10 +140,10 @@ def run_cli(
     abs_config = config_file.resolve() if config_file else None
 
     cmd = [str(binary), str(abs_map)]
-    if abs_meta is not None and abs_meta.is_file():
-        cmd.append(str(abs_meta))
-    elif abs_config is not None:
+    if abs_config is not None:
         cmd.append(str(abs_config))
+    elif abs_meta is not None and abs_meta.is_file():
+        cmd.append(str(abs_meta))
     # When both meta and config are provided, meta takes precedence as the CLI
     # expects the second argument to be the map yaml. Users can bake additional
     # config into default.yml if needed.
@@ -315,7 +315,7 @@ def main() -> int:
         yaml.safe_dump(summaries, fh, allow_unicode=True, sort_keys=False)
 
     print(f"[INFO] Processed {len(summaries)} map(s). Results stored in {output_dir}", flush=True)
-    return 0
+    return 1 if any(s['exit_code'] != 0 for s in summaries) else 0
 
 
 if __name__ == "__main__":
