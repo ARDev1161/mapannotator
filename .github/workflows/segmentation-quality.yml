@@ -13,6 +13,9 @@ on:
         description: IPA dataset Git ref (recorded in artifacts)
         type: string
         default: noetic_dev
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -70,6 +73,7 @@ jobs:
         run: |
           args=()
           if [ "$STRICT" = true ]; then args+=(--strict); fi
+          if [ "${{ matrix.suite }}" = synthetic ]; then args+=(--baseline quality/baseline-main.json); fi
           python3 quality/evaluate.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --dataset dataset --out results "${args[@]}"
       - name: Job summary
         if: always()
