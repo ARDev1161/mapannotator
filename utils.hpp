@@ -53,6 +53,29 @@ static cv::Point2d worldToPixel(const cv::Point2d & world, const MapInfo & mapPa
     return cv::Point2d(px, py);
 }
 
+/** Geometry of an aligned and cropped raster, using the inverse of OpenCV's
+ * image-centred rotation. ROS yaw is in radians; OpenCV angle is in degrees.
+ * Pixel centres and bottom-left corner conventions are preserved.
+ */
+static inline MapInfo alignedCropMapInfo(const MapInfo& original, double angleDegrees,
+                                        int left, int top, int width, int height) {
+    CV_Assert(original.resolution > 0 && width > 0 && height > 0);
+    cv::Mat inverse;
+    cv::invertAffineTransform(cv::getRotationMatrix2D(
+        cv::Point2f(original.width / 2.0F, original.height / 2.0F), angleDegrees, 1.0), inverse);
+    const double x = left - 0.5, y = top + height - 0.5;
+    const cv::Point2d source(inverse.at<double>(0,0)*x + inverse.at<double>(0,1)*y + inverse.at<double>(0,2),
+                            inverse.at<double>(1,0)*x + inverse.at<double>(1,1)*y + inverse.at<double>(1,2));
+    const auto origin = pixelToWorld(source, original);
+    MapInfo result = original;
+    result.originX = origin.x;
+    result.originY = origin.y;
+    result.theta = original.theta - angleDegrees * CV_PI / 180.0;
+    result.width = width;
+    result.height = height;
+    return result;
+}
+
 /// Load map from file as an 8-bit BGR image.
 static cv::Mat loadMapFromFileUint8(const std::filesystem::path& path) {
     cv::Mat img = cv::imread(path.string(), cv::IMREAD_COLOR);
