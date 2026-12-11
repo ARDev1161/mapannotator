@@ -1,0 +1,14 @@
+{
+  "resolution_m": 0.05,
+  "radius_m": 0.30,
+  "size_px": [300, 220],
+  "rooms_xyxy": [[20,20,145,200], [155,20,280,200]],
+  "fixtures": [
+    {"id":"open", "openings":[[94,126]], "expected":[[94,126]]},
+    {"id":"blocked_by_footprint", "openings":[[106,114]], "expected":[]},
+    {"id":"solid_wall", "openings":[], "expected":[]},
+    {"id":"diagonal_only", "openings":[], "diagonal":true, "expected":[]},
+    {"id":"two_open", "openings":[[62,86],[133,165]], "expected":[[62,86],[133,165]]},
+    {"id":"one_open_one_too_narrow", "openings":[[62,86],[133,141]], "expected":[[62,86]]}
+  ]
+}

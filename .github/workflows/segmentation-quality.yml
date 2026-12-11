@@ -46,10 +46,14 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/vanilla" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/vanilla" -j2
       - name: Build quality-instrumented temporary checkout
+        id: build_instrumented
         run: |
           mkdir -p "$RUNNER_TEMP/quality-src"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/quality-src"
           python3 quality/instrument.py main.cpp "$RUNNER_TEMP/quality-src/main.cpp"
+          if [ "${{ matrix.suite }}" = synthetic ]; then
+            python3 quality/instrument_portals.py map_processing.cpp "$RUNNER_TEMP/quality-src/map_processing.cpp"
+          fi
           cmake -S "$RUNNER_TEMP/quality-src" -B "$RUNNER_TEMP/quality-build" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/quality-build" -j2
       - name: Check zone topology on annotated fixtures
@@ -78,6 +82,14 @@ jobs:
           if [ "$STRICT" = true ]; then args+=(--strict); fi
           if [ "${{ matrix.suite }}" = synthetic ]; then args+=(--baseline quality/baseline-main.json); fi
           python3 quality/evaluate.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --dataset dataset --out results "${args[@]}"
+      - name: Score physical portals on independently authored fixtures
+        if: ${{ !cancelled() && matrix.suite == 'synthetic' && steps.build_instrumented.outcome == 'success' }}
+        env:
+          STRICT: ${{ inputs.strict || false }}
+        run: |
+          args=()
+          if [ "$STRICT" = true ]; then args+=(--strict); fi
+          python3 quality/portal_acceptance.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --out results/portals "${args[@]}"
       - name: Job summary
         if: always()
         run: |
