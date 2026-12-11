@@ -89,7 +89,7 @@ jobs:
         run: |
           args=()
           if [ "$STRICT" = true ]; then args+=(--strict); fi
-          python3 quality/portal_acceptance.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --out results/portals "${args[@]}"
+          python3 quality/portal_acceptance.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --out results/portals --require-fixture two_open "${args[@]}"
       - name: Job summary
         if: always()
         run: |

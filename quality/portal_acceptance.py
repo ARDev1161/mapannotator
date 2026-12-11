@@ -109,6 +109,8 @@ def main():
     p.add_argument("--binary", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--strict", action="store_true")
+    p.add_argument("--require-fixture", action="append", default=[],
+                   help="Require named regression fixtures even in diagnostic mode")
     args = p.parse_args()
     args.out = args.out.resolve()
     spec = json.loads((HERE/"portal_fixtures.json").read_text())
@@ -134,8 +136,13 @@ def main():
         print(f"{name}: missing={len(item['missing'])} extra={len(item['extra'])} repeatable={item['repeatable']}")
     report={"reference":"authored portal fixtures only; IPA not assessed", "radius_m":radius,"cases":results}
     (args.out/"portal_report.json").write_text(json.dumps(report,indent=2)+"\n")
-    if args.strict and any(x["missing"] or x["extra"] or not x["repeatable"] for x in results.values()):
-        raise SystemExit("Physical portal acceptance failed")
+    required = set(results) if args.strict else set(args.require_fixture)
+    if required.difference(results):
+        p.error("Unknown required fixture")
+    failed = [name for name,x in results.items()
+              if name in required and (x["missing"] or x["extra"] or not x["repeatable"])]
+    if failed:
+        raise SystemExit("Physical portal acceptance failed: " + ", ".join(failed))
 
 if __name__ == "__main__":
     main()

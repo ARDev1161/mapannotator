@@ -388,9 +388,9 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     }
 
     // Освобождаем память, если необходимо.
-    // Обрезаем исходное изображение до ROI.
-    cv::Mat rank = Segmentation::cropBackground(preprocessed, cropInfo);
-    rank = removeGrayIslands(rank);
+    // Denoise before cropping. Otherwise the crop can sever a structural
+    // wall from the occupied exterior and turn it into a small "noise" blob.
+    cv::Mat rank = removeGrayIslands(preprocessed);
 
     // Применяем бинаризацию для удаления шума.
     rank = makeBinary(rank, config.binaryThreshold * 255, 255);
@@ -414,7 +414,8 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     // Удаляем маленькие компоненты (внутри).
     rank = Segmentation::removeSmallConnectedComponents(rank, "fixed", compInMinSizePx, 4, false);
 
-    // Финальная бинаризация.
+    // Keep the same coordinate transform and ROI.
+    rank = Segmentation::cropBackground(rank, cropInfo);
     rank = makeBinary(rank, config.rankBinaryThreshold);
     return { rank, cropInfo };
 }
