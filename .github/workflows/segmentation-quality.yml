@@ -41,6 +41,8 @@ jobs:
         run: |
           c++ -std=c++17 -I. quality/test_geometry.cpp mapgraph/zonegraph.cpp $(pkg-config --cflags --libs opencv4) -o "$RUNNER_TEMP/test_geometry"
           "$RUNNER_TEMP/test_geometry"
+          c++ -std=c++17 -I. quality/test_portal_clearance.cpp $(pkg-config --cflags --libs opencv4) -o "$RUNNER_TEMP/test_portal_clearance"
+          "$RUNNER_TEMP/test_portal_clearance"
       - name: Build untouched CLI
         run: |
           cmake -S . -B "$RUNNER_TEMP/vanilla" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
@@ -90,6 +92,9 @@ jobs:
           args=()
           if [ "$STRICT" = true ]; then args+=(--strict); fi
           python3 quality/portal_acceptance.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --out results/portals --require-fixture two_open "${args[@]}"
+      - name: Require all six physical fixtures with the disk profile
+        if: ${{ !cancelled() && matrix.suite == 'synthetic' && steps.build_instrumented.outcome == 'success' }}
+        run: python3 quality/portal_acceptance.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --out results/portals-profile --robot-profile --strict
       - name: Job summary
         if: always()
         run: |

@@ -19,6 +19,7 @@ TRACE = r'''      if (graphOut.connectZones(pair.first,pair.second,width)) {
             if (componentVertices.insert(nb).second) pending.push_back(nb);
             if (v >= nb) continue;
             const cv::Point2d midpoint(0.5*(v%stride+nb%stride),0.5*(v/stride+nb/stride));
+            if (clearance && !clearance->permitsFace(midpointWorld(v,nb))) continue;
             const auto delta=midpoint-centre;
             const auto dist=delta.dot(delta);
             if (dist < best) { best=dist; witness=midpoint; }

@@ -109,6 +109,7 @@ def main():
     p.add_argument("--binary", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--strict", action="store_true")
+    p.add_argument("--robot-profile", action="store_true", help="Enable the original-map disk gate")
     p.add_argument("--require-fixture", action="append", default=[],
                    help="Require named regression fixtures even in diagnostic mode")
     args = p.parse_args()
@@ -121,6 +122,9 @@ def main():
         name = case["id"]
         raw, truth = fixture(spec,case)
         save(args.out/"dataset",name,raw,truth,{"resolution":resolution,"source":"authored portal fixture"})
+        if args.robot_profile:
+            with (args.out/"dataset"/name/"input.yaml").open("a") as f:
+                f.write(f"\nportals:\n  clearance_radius_m: {radius}\n")
         work = args.out/"runs"/name
         result = run(args.binary.resolve(),args.out/"dataset"/name,work,30,2)
         if result["status"]!="ok":
@@ -134,7 +138,7 @@ def main():
         item["repeatable"] = result["exact_label_determinism"] and witnesses == read_rows(second)
         results[name]=item
         print(f"{name}: missing={len(item['missing'])} extra={len(item['extra'])} repeatable={item['repeatable']}")
-    report={"reference":"authored portal fixtures only; IPA not assessed", "radius_m":radius,"cases":results}
+    report={"reference":"authored portal fixtures only; IPA not assessed", "radius_m":radius,"robot_profile":args.robot_profile,"cases":results}
     (args.out/"portal_report.json").write_text(json.dumps(report,indent=2)+"\n")
     required = set(results) if args.strict else set(args.require_fixture)
     if required.difference(results):

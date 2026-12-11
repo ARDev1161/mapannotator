@@ -2,6 +2,7 @@
 #include <fstream>
 #include <string>
 #include <filesystem>
+#include <optional>
 #include <opencv2/opencv.hpp>
 #include <opencv2/ximgproc.hpp>
 #include "yaml-cpp/yaml.h"
@@ -149,6 +150,21 @@ int main(int argc, char** argv)
     cv::Mat raw8u;
     raw.convertTo(raw8u, CV_8UC1);
 
+    std::optional<PortalClearance> portalClearance;
+    try {
+        if (config["portals"] && config["portals"]["clearance_radius_m"]) {
+            const double radius = config["portals"]["clearance_radius_m"].as<double>();
+            if (!std::isfinite(radius) || radius <= 0) {
+                std::cerr << "portals.clearance_radius_m must be finite and positive" << std::endl;
+                return 1;
+            }
+            portalClearance.emplace(cv::Mat1b(raw8u), mapInfo, radius);
+        }
+    } catch (const std::exception &e) {
+        std::cerr << "Invalid portal profile: " << e.what() << std::endl;
+        return 1;
+    }
+
     // выравнивание карты(поворот)
     cv::Mat aligned;
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
@@ -197,7 +213,10 @@ int main(int argc, char** argv)
 
     // Генерация графа связности зон
     ZoneGraph graph;
-    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids);
+    if (portalClearance)
+        buildGraph(graph, zones, segmentation, mapInfo, labels.centroids, &*portalClearance);
+    else
+        buildGraph(graph, zones, segmentation, mapInfo, labels.centroids);
 
     // Отрисовка графа связности поверх кадрированного/выравненного изображения
     cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
