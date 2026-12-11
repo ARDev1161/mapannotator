@@ -1,0 +1,198 @@
+"""Run instrumented CLI on each case and evaluate independently in source pixels."""
+import argparse
+import csv
+import html
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+import cv2
+import numpy as np
+from scipy import ndimage
+from scipy.optimize import linear_sum_assignment
+
+ROOT = Path(__file__).resolve().parent.parent
+
+def edges(a):
+    result=set()
+    for x,y in [(a[:,:-1],a[:,1:]),(a[:-1,:],a[1:,:])]:
+        valid=(x>0)&(y>0)&(x!=y)
+        result.update(tuple(sorted(map(int,p))) for p in np.unique(np.stack([x[valid],y[valid]],axis=1),axis=0))
+    return result
+
+def boundary(a):
+    b=np.zeros(a.shape,bool)
+    for x,y,out in [(a[:,:-1],a[:,1:],b[:,:-1]),(a[:-1,:],a[1:,:],b[:-1,:])]:
+        out |= (x>0)&(y>0)&(x!=y)
+    return b
+
+def prf(tp, pred, truth):
+    p=tp/pred if pred else float(not truth)
+    r=tp/truth if truth else float(not pred)
+    return p,r,2*p*r/(p+r) if p+r else 0.
+
+def score(raw,truth,pred,external=False,tolerance=2):
+    if raw.shape!=truth.shape or truth.shape!=pred.shape:
+        raise ValueError("raster shape mismatch")
+    valid=truth>0
+    if not valid.any(): raise ValueError("empty reference")
+    # IPA separator lines are not obstacle pixels; ignore them in instance matching.
+    domain=valid | (raw<250 if external else np.ones(raw.shape,bool))
+    tids=np.unique(truth[valid]); pids=np.unique(pred[(pred>0)&domain])
+    ta=np.array([(truth==t).sum() for t in tids])
+    pa=np.array([((pred==p)&domain).sum() for p in pids])
+    inter=np.zeros((len(tids),len(pids)),np.int64)
+    if len(pids):
+        v=valid&(pred>0)
+        np.add.at(inter,(np.searchsorted(tids,truth[v]),np.searchsorted(pids,pred[v])),1)
+    iou=inter/np.maximum(1,ta[:,None]+pa[None,:]-inter)
+    rr,cc=linear_sum_assignment(-iou)
+    match={int(pids[c]):int(tids[r]) for r,c in zip(rr,cc) if inter[r,c]>0}
+    # Unmatched references count as zero. Extra predictions are penalized separately.
+    miou=float(iou[rr,cc].sum()/len(tids))
+    pq_matches=[(r,c) for r,c in zip(rr,cc) if iou[r,c]>.5]
+    tp=len(pq_matches)
+    pq=float(sum(iou[r,c] for r,c in pq_matches)/(tp+.5*(len(tids)+len(pids)-2*tp)))
+    coverage=float((valid&(pred>0)).sum()/valid.sum())
+    # For synthetic noise, isolated black pixels inside intended space are not true obstacles.
+    leakage=float(((pred>0)&~valid&(raw<100)).sum()/max(1,(pred>0).sum()))
+    unknown=float(((pred>0)&~valid&(raw>=100)&(raw<250)).sum()/max(1,(pred>0).sum()))
+    significant=inter>=np.maximum(1,ta[:,None]*.05)
+    split=int(np.maximum(0,significant.sum(axis=1)-1).sum())
+    merged=int(np.maximum(0,significant.sum(axis=0)-1).sum())
+    tb=boundary(truth); pb=boundary(pred)&valid
+    if tb.any() and pb.any():
+        precision=float((ndimage.distance_transform_edt(~tb)[pb]<=tolerance).mean())
+        recall=float((ndimage.distance_transform_edt(~pb)[tb]<=tolerance).mean())
+        bf=2*precision*recall/(precision+recall) if precision+recall else 0.
+    else:
+        bf=float(not tb.any() and not pb.any())
+    disconnected=sum(ndimage.label(pred==p)[1]>1 for p in pids)
+    return {"miou":miou,"pq":pq,"coverage":coverage,"boundary_f1":bf if not external else None,
+            "obstacle_leakage":leakage,"unknown_leakage":unknown,"split_excess":split,
+            "merge_excess":merged,"truth_zones":len(tids),"pred_zones":len(pids),
+            "disconnected_zones":int(disconnected)},match
+
+def graph_score(path,truth,match,external):
+    nodes=set(); es=set(); overlap=None
+    for row in csv.reader(path.open(),delimiter="\t"):
+        if row[0]=="overlap": overlap=int(row[1])
+        elif row[0]=="node": nodes.add(int(row[1]))
+        elif row[0]=="edge": es.add(tuple(sorted(map(int,row[1:3]))))
+    if overlap is None: raise ValueError("missing overlap counter")
+    expected=edges(truth)
+    mapped={tuple(sorted([match[a],match[b]])) for a,b in es if a in match and b in match}
+    p,r,f=prf(len(mapped&expected),len(es),len(expected))
+    return {"graph_nodes":len(nodes),"graph_edges":len(es),"overlap_pixels":overlap,
+            "graph_precision":None if external else p,"graph_recall":None if external else r,
+            "graph_f1":None if external else f,"graph_dangling_edges":sum(a not in nodes or b not in nodes for a,b in es)}
+
+def colorize(raw,labels):
+    rgb=cv2.cvtColor(raw,cv2.COLOR_GRAY2BGR)
+    for k in np.unique(labels):
+        if k:
+            rng=np.random.default_rng(int(k))
+            rgb[labels==k]=rng.integers(65,235,3)
+    return rgb
+
+def panels(out,raw,truth,pred,match):
+    mapped=np.zeros_like(pred)
+    for p,t in match.items(): mapped[pred==p]=t
+    error=cv2.cvtColor(raw,cv2.COLOR_GRAY2BGR)
+    error[(truth>0)&(mapped!=truth)]=(30,30,240)
+    error[(truth==0)&(pred>0)]=(230,70,200)
+    parts=[cv2.cvtColor(raw,cv2.COLOR_GRAY2BGR),colorize(raw,truth),
+           colorize(raw,pred),error]
+    for part,label in zip(parts,["Input","Reference","Prediction","Errors: red / magenta"]):
+        cv2.rectangle(part,(0,0),(part.shape[1],22),(30,30,30),-1)
+        cv2.putText(part,label,(5,16),cv2.FONT_HERSHEY_SIMPLEX,.45,(255,255,255),1)
+    cv2.imwrite(str(out/"comparison.png"),np.concatenate(parts,axis=1))
+    cv2.imwrite(str(out/"reference.png"),truth)
+    cv2.imwrite(str(out/"reference_preview.png"),colorize(raw,truth))
+
+def run(binary,case,out,timeout,repeat):
+    out.mkdir(parents=True,exist_ok=True)
+    raw=cv2.imread(str(case/"input.pgm"),0)
+    truth=cv2.imread(str(case/"truth.png"),cv2.IMREAD_UNCHANGED)
+    meta=json.loads((case/"meta.json").read_text())
+    external=meta.get("source","").startswith("http")
+    env={**os.environ,"MAPANNOTATOR_HEADLESS":"1","QT_QPA_PLATFORM":"offscreen",
+         "MAPANNOTATOR_RULES_PATH":str(ROOT/"config/rules.yaml")}
+    result={"status":"error"}
+    try:
+        predictions=[]; graphs=[]; times=[]
+        for i in range(repeat):
+            wd=out/f"run{i+1}"
+            wd.mkdir(exist_ok=True)
+            t=time.monotonic()
+            with (wd/"stdout.log").open("w") as stdout,(wd/"stderr.log").open("w") as stderr:
+                r=subprocess.run([str(binary),str(case/"input.pgm"),str(case/"input.yaml")],
+                    cwd=wd,env=env,stdout=stdout,stderr=stderr,timeout=timeout)
+            times.append(time.monotonic()-t)
+            if r.returncode: raise RuntimeError(f"CLI exit {r.returncode}")
+            pred=cv2.imread(str(wd/"prediction.png"),cv2.IMREAD_UNCHANGED)
+            if pred is None or pred.dtype!=np.uint16: raise ValueError("missing 16-bit prediction")
+            predictions.append(pred)
+            graphs.append(wd/"quality_graph.tsv")
+        pred=predictions[0]
+        metrics,match=score(raw,truth,pred,external,max(1,round(.1/meta["resolution"])))
+        metrics.update(graph_score(graphs[0],truth,match,external))
+        deterministic=all(np.array_equal(pred,p) for p in predictions)
+        result={"status":"ok","runtime_sec":round(float(np.median(times)),3),
+                "exact_label_determinism":deterministic,**metrics}
+        panels(out,raw,truth,pred,match)
+        result["warnings"]=[]
+        if result["miou"]<.7: result["warnings"].append("low IoU")
+        if result["coverage"]<.95: result["warnings"].append("low coverage")
+        if result["obstacle_leakage"]>.01: result["warnings"].append("obstacle leakage")
+        if result["overlap_pixels"]: result["warnings"].append("overlapping masks")
+        if not deterministic: result["warnings"].append("label raster changed between runs")
+    except Exception as e:
+        result={"status":"error","error":str(e)}
+    (out/"metrics.json").write_text(json.dumps(result,indent=2,allow_nan=False))
+    return result
+
+def report(out,rows):
+    (out/"summary.json").write_text(json.dumps(rows,indent=2,allow_nan=False))
+    fields=sorted({k for r in rows for k in r if k!="warnings"})
+    with (out/"summary.csv").open("w") as f:
+        writer=csv.DictWriter(f,fieldnames=fields,extrasaction="ignore")
+        writer.writeheader();writer.writerows(rows)
+    blocks=[]
+    for row in sorted(rows,key=lambda r:r.get("miou",-1)):
+        name=row["case"]
+        caption=html.escape(json.dumps(row,ensure_ascii=False))
+        image=f'<img loading="lazy" src="{html.escape(name)}/comparison.png">' if row["status"]=="ok" else ""
+        blocks.append(f"<section><h2>{html.escape(name)}</h2><pre>{caption}</pre>{image}</section>")
+    (out/"index.html").write_text('<!doctype html><meta charset="utf-8"><title>Map quality</title>'
+      '<style>body{font:15px sans-serif;background:#fff;color:#222;margin:24px}img{max-width:100%;height:auto}pre{white-space:pre-wrap}section{border-bottom:1px solid #ddd;padding:12px}</style>'
+      '<h1>MapAnnotator quality — worst IoU first</h1>'+"".join(blocks))
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--binary",type=Path,required=True)
+    p.add_argument("--dataset",type=Path,required=True)
+    p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--timeout",type=int,default=120)
+    p.add_argument("--repeat",type=int,default=2)
+    p.add_argument("--strict",action="store_true",help="Fail provisional quality warnings as well as execution failures")
+    a=p.parse_args()
+    if a.repeat<2: p.error("repeat must be at least 2")
+    a.out.mkdir(parents=True,exist_ok=True)
+    cases=sorted(a.dataset.rglob("meta.json"))
+    if not cases: raise SystemExit("No dataset cases")
+    rows=[]
+    for meta in cases:
+        case=meta.parent
+        name=case.relative_to(a.dataset).as_posix()
+        r=run(a.binary.resolve(),case.resolve(),a.out/name,a.timeout,a.repeat)
+        rows.append({"case":name,**r})
+        print(name,r,flush=True)
+        report(a.out,rows)
+    if any(r["status"]!="ok" for r in rows): return 1
+    if a.strict and any(r.get("warnings") for r in rows): return 1
+    return 0
+
+if __name__=="__main__": raise SystemExit(main())
