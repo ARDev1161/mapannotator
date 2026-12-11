@@ -28,3 +28,31 @@ To reproduce after building the temporary CLI with both instruments:
 python3 quality/portal_acceptance.py --binary /path/to/mapannotator --out /tmp/map-portals
 # Add --strict to enforce the six reference cases.
 ```
+
+## Opt-in CLI disk screen
+
+Add this section to the CLI configuration (not a ROS parameter):
+
+```yaml
+portals:
+  clearance_radius_m: 0.30
+```
+
+Without this setting, passage generation stays geometric and unchanged. With
+it, each connected label-boundary component needs at least one face where the
+disk fits the segment between the adjacent raster cell centres. Clearance is
+queried in the original occupancy image, not in the aligned, cropped, denoised,
+or reference mask. PGM values 254–255 are the only known-free values for this
+profile; other values and off-map space are blocked. A conservative pixel
+bound can reject borderline openings. Nearby alternate doorways do not rescue
+a disconnected face component. The emitted width is still a geometric
+estimate, not measured clearance. This is a local gate, not proof of a route
+to the room centroid or permission to bypass a local planner/costmap.
+
+Independent strict fixture check:
+```sh
+python3 quality/portal_acceptance.py --binary <instrumented-cli> --out results/portals-profile --robot-profile --strict
+```
+
+The original diagnostic with the profile off remains in CI. IPA has no
+independent portal labels; it is not assessed by this gate.

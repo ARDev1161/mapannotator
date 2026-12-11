@@ -338,6 +338,13 @@ static void annotateGraph(ZoneGraph &graph, const std::string &rulefile) {
 void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
                 cv::Mat1i zonesMat, const MapInfo &mapParams,
                 std::unordered_map<int, cv::Point> centroids) {
+  buildGraph(graphOut, std::move(zones), std::move(zonesMat), mapParams,
+             std::move(centroids), nullptr);
+}
+
+void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
+                cv::Mat1i zonesMat, const MapInfo &mapParams,
+                std::unordered_map<int, cv::Point> centroids, const PortalClearance *clearance) {
   CV_Assert(mapParams.resolution > 0 && zonesMat.type() == CV_32S);
   const double res = mapParams.resolution;
   // Construct all nodes before connecting any edges.
@@ -387,6 +394,10 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
   using Face=std::pair<int64_t,int64_t>;
   std::map<Pair,std::vector<Face>> contacts;
   const int64_t stride=static_cast<int64_t>(zonesMat.cols)+1;
+  const auto midpointWorld = [&](int64_t a, int64_t b) {
+    return pixelToWorld(cv::Point2d(.5*(a%stride+b%stride)-.5,
+                                    .5*(a/stride+b/stride)-.5), mapParams);
+  };
   auto addFace=[&](int a,int b,int64_t v,int64_t w) {
     if (a>0 && b>0 && a!=b) contacts[std::minmax(a,b)].emplace_back(v,w);
   };
@@ -405,12 +416,18 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
       if (!seen.insert(start).second) continue;
       std::deque<int64_t> queue{start};
       int64_t minX=start%stride,maxX=minX,minY=start/stride,maxY=minY;
+      bool passesClearance = !clearance;
       while (!queue.empty()) {
         auto v=queue.front(); queue.pop_front();
         minX=std::min(minX,v%stride); maxX=std::max(maxX,v%stride);
         minY=std::min(minY,v/stride); maxY=std::max(maxY,v/stride);
-        for (auto nb : links.at(v)) if (seen.insert(nb).second) queue.push_back(nb);
+        for (auto nb : links.at(v)) {
+          if (seen.insert(nb).second) queue.push_back(nb);
+          if (!passesClearance && v < nb && clearance->permitsFace(midpointWorld(v,nb)))
+            passesClearance = true;
+        }
       }
+      if (!passesClearance) continue;
       double width=res*std::hypot(double(maxX-minX),double(maxY-minY));
       graphOut.connectZones(pair.first,pair.second,width);
     }

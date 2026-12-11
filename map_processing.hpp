@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "config.hpp"
+#include "portal_clearance.hpp"
 #include "mapgraph/zonegraph.hpp"
 #include "segmentation/labelmapping.hpp"
 #include "segmentation/segmentation.hpp"
@@ -58,6 +59,11 @@ void buildGraph(mapping::ZoneGraph &graphOut,
                 cv::Mat1i zonesMat,
                 const MapInfo & mapParams,
                 std::unordered_map<int, cv::Point> centroids);
+
+void buildGraph(mapping::ZoneGraph &graphOut,
+                std::vector<ZoneMask> zones, cv::Mat1i zonesMat,
+                const MapInfo &mapParams, std::unordered_map<int, cv::Point> centroids,
+                const PortalClearance *clearance);
 
 /**
  * @brief Tint zones over the cropped base image for visualization.
