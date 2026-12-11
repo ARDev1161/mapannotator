@@ -121,3 +121,68 @@ lost” rule. Rather than relying on a pixel coordinate surviving an
 erosion, the next useful diagnostic is overlap of the **actual** child
 components with their parent, including children that no longer have a
 seed. Count surviving free-space branches, not just surviving markers.
+
+## Follow-up: actual overlapping components
+
+The same diagnostic now labels consecutive thresholded foreground masks
+with the production extractor's four-connectivity. For each extraction
+whose seed was in foreground at the previous step, it emits a
+`COMPTRACE` line with the prior component area, current selected component
+ID and all current components with any pixel overlap with that parent.
+No minimum area, seed, or relative-overlap cutoff is used. Each child is
+logged as `id:parent_overlap:full_area:pending_seeds:all_old_overlap`.
+The last field prevents interpreting regained pixels and pixels inherited
+from another parent as a simple split. IDs are for that iteration only.
+
+| Case | Iteration / seed | Prior area (px) | Overlapping children | Chosen area (px) |
+|---|---:|---:|---:|---:|
+| False L room +17° | 33 / 3 | 4295 | 1 | 3531 |
+| False L room −32° | 31 / 3 | 6950 | 1 | 5059 |
+| Genuine Lab A furnished room 10 | 31 / 23 | 10827 | 1 | 10288 |
+| Genuine NLB furnished room 55 | 49 / 71 | 2428 | 1 | 2163 |
+
+In all four events the single surviving child is entirely within the
+parent, contains one pending seed, and has no overlap with a different
+parent. There isn't even a seedless overlapping child in these pairs.
+The disappearing peer, rather than a new geometric fork **at this
+iteration**, makes the survivor eligible. This does not exclude earlier
+forks, or a remaining branch which vanished entirely. A same-step split
+requirement would suppress two genuine extraction events too; effect on
+the final output would still depend on the fallback. This is not a
+general room-deletion or merge rule.
+
+As a positive diagnostic check, NLB furnished iteration 6 / seed 51
+actually has five descendants (350768, 6134, 6185, 6383 and 8354 px).
+This is a split of the *eroded raster*, not an independent conclusion
+about the five rooms. This control rules out an instrument that always
+reports one child.
+
+## Where the extra zone actually comes from
+
+`DILATECOVER` records when a dilated zone covers another pending seed.
+`FALLBACKTRACE` separates blocked occupancy from a source wall or an
+artificially extended wall. `FLOODTRACE` and `FINALTRACE` report mask
+area just after fallback flooding and after cleanup respectively.
+
+| Case | Peer absent at extraction | Fate of peer | Separate seed in residual fallback |
+|---|---:|---|---|
+| L +17° | 2 | Covered by dilated seed 3; no final zone 2 | Seed 1 floods 15829 px; final 15861 px |
+| L −32° | 2 | Blocked after seed 1 filled residual; no final zone 2 | Seed 1 floods 11950 px; final 11974 px |
+| Lab A furnished room 10 | 28 | Covered by dilated seed 23; no final zone 28 | Extracted zone 23 survives |
+| NLB furnished room 55 | 83 | Covered by dilated seed 71; no final zone 83 | Extracted zone 71 survives |
+
+Both L residual floods occur after temporary foreground vanishes. The
+second output is from a *different pending seed*, not recovery of the
+peer that vanished at admission. Coverage by dilation is observed in one
+of the false L cases but also in both genuine controls. Do not merge just
+because a peer is lost or covered. On the two L maps, seed 1's flood can
+take only the remaining occupancy after seed 3's mask has been reserved;
+it is not independent confirmation of a physical boundary.
+
+With OpenCV 4.10, the traced and stock builds had byte-identical
+`prediction.png` and `quality_graph.tsv` on two executions of each of
+ten cases: both rotated L maps, nominal L, disconnected rooms, two
+rooms, wide door, and the four named IPA controls. Trace lines are
+repeatable modulo line order. As a seedless check, Lab C iteration 16 /
+seed 11 includes a 2129-pixel child with zero pending seeds. The full
+authored and IPA corpora were not replayed for this trace extension.
