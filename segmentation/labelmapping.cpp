@@ -185,11 +185,11 @@ LabelsInfo LabelMapping::computeLabels(const cv::Mat1b &binaryDilated,
                                        double seedClearancePx)
 {
     // Создаем маску фона (эрозия бинарной карты).
-    cv::Mat kernel = cv::Mat::ones(backgroundErosionKernelSize, backgroundErosionKernelSize, CV_8U);
-    cv::Mat eroded;
-    cv::erode(binaryDilated, eroded, kernel);
-    cv::Mat1b backgroundMask = (eroded == 1);
-    cv::dilate(binaryDilated, eroded, kernel);
+    cv::Mat1b backgroundMask = (binaryDilated != 0);
+    if (backgroundErosionKernelSize > 1) {
+        const auto kernel = cv::Mat::ones(backgroundErosionKernelSize, backgroundErosionKernelSize, CV_8U);
+        cv::erode(backgroundMask, backgroundMask, kernel);
+    }
 
     // Находим углы и расширяем их чтобы повысить количество локальных максимумов если некоторые зоны не достаточно отделены
     addCornerCirclesHarris(backgroundMask, 4);
@@ -211,7 +211,15 @@ LabelsInfo LabelMapping::computeLabels(const cv::Mat1b &binaryDilated,
 
     LabelsInfo labels = getSeeds(dist, 2, 9);
 
-    labels.centroidLabels.setTo(-1, backgroundMask == 0); ///< Remove centroids located into walls
+    labels.centroidLabels.setTo(-1, backgroundMask == 0);
+    for (auto it = labels.centroids.begin(); it != labels.centroids.end();) {
+        const auto p = it->second;
+        if (p.x < 0 || p.y < 0 || p.x >= backgroundMask.cols ||
+            p.y >= backgroundMask.rows || !backgroundMask(p) || !binaryDilated(p))
+            it = labels.centroids.erase(it);
+        else ++it;
+    }
+    labels.numLabels = static_cast<int>(labels.centroids.size()) + 1;
 
     cv::Mat outCentroids;
     labels.centroidLabels.convertTo(outCentroids, CV_8U, 255);
@@ -237,7 +245,7 @@ std::vector<ZoneMask> LabelMapping::extractIsolatedZones(
 
     /* ─ 2. Размечаем компоненты свободного пространства ───────────────────── */
     cv::Mat1i comp; // CV_32S
-    int nComp = cv::connectedComponents(walkMask, comp, 8, CV_32S);
+    int nComp = cv::connectedComponents(walkMask, comp, 4, CV_32S);
 
     /* ─ 3. Считаем, сколько центроидов в каждой компоненте ────────────────── */
     std::unordered_map<int, std::vector<int>> bindings; // compID → labels

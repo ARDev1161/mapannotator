@@ -60,7 +60,7 @@ inline void drawZoneGraphOnMap(const GraphT& g,
 
         cv::circle(canvas, pa, radius_px, zoneColor(n->type()), cv::FILLED, cv::LINE_AA);
         cv::circle(canvas, pa, radius_px, {50, 50, 50}, 1, cv::LINE_AA);
-        std::string label = std::to_string(n->id()) + ":" + n->type().info->path;
+        std::string label = std::to_string(n->id()) + ":" + n->type().path();
         cv::putText(canvas,
                     label,
                     pa + cv::Point(5, -5),

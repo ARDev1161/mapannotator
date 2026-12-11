@@ -52,6 +52,11 @@ def score(raw,truth,pred,external=False,tolerance=2):
     match={int(pids[c]):int(tids[r]) for r,c in zip(rr,cc) if inter[r,c]>0}
     # Unmatched references count as zero. Extra predictions are penalized separately.
     miou=float(iou[rr,cc].sum()/len(tids))
+    room_ious={int(t):0.0 for t in tids}
+    for r,c in zip(rr,cc):
+        room_ious[int(tids[r])]=float(iou[r,c])
+    min_room_iou=min(room_ious.values())
+    missed_rooms=sum(v<.5 for v in room_ious.values())
     pq_matches=[(r,c) for r,c in zip(rr,cc) if iou[r,c]>.5]
     tp=len(pq_matches)
     pq=float(sum(iou[r,c] for r,c in pq_matches)/(tp+.5*(len(tids)+len(pids)-2*tp)))
@@ -70,7 +75,7 @@ def score(raw,truth,pred,external=False,tolerance=2):
     else:
         bf=float(not tb.any() and not pb.any())
     disconnected=sum(ndimage.label(pred==p)[1]>1 for p in pids)
-    return {"miou":miou,"pq":pq,"coverage":coverage,"boundary_f1":bf if not external else None,
+    return {"miou":miou,"min_room_iou":min_room_iou,"missed_rooms":missed_rooms,"room_ious":room_ious,"pq":pq,"coverage":coverage,"boundary_f1":bf if not external else None,
             "obstacle_leakage":leakage,"unknown_leakage":unknown,"split_excess":split,
             "merge_excess":merged,"truth_zones":len(tids),"pred_zones":len(pids),
             "disconnected_zones":int(disconnected)},match
@@ -144,7 +149,12 @@ def run(binary,case,out,timeout,repeat):
                 "exact_label_determinism":deterministic,**metrics}
         panels(out,raw,truth,pred,match)
         result["warnings"]=[]
-        if result["miou"]<.7: result["warnings"].append("low IoU")
+        if result["miou"]<.85: result["warnings"].append("low mean IoU")
+        if result["min_room_iou"]<.75: result["warnings"].append("individual room IoU below 0.75")
+        if result["missed_rooms"]: result["warnings"].append("missed rooms")
+        if result["pred_zones"]!=result["truth_zones"]: result["warnings"].append("zone count mismatch")
+        if result["split_excess"] or result["merge_excess"]: result["warnings"].append("split/merge error")
+        if not external and result["graph_f1"]<.95: result["warnings"].append("graph mismatch")
         if result["coverage"]<.95: result["warnings"].append("low coverage")
         if result["obstacle_leakage"]>.01: result["warnings"].append("obstacle leakage")
         if result["overlap_pixels"]: result["warnings"].append("overlapping masks")
@@ -177,6 +187,7 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--timeout",type=int,default=120)
     p.add_argument("--repeat",type=int,default=2)
+    p.add_argument("--baseline",type=Path,help="Compare with recorded pre-fix measurements")
     p.add_argument("--strict",action="store_true",help="Fail provisional quality warnings as well as execution failures")
     a=p.parse_args()
     if a.repeat<2: p.error("repeat must be at least 2")
@@ -191,6 +202,24 @@ def main():
         rows.append({"case":name,**r})
         print(name,r,flush=True)
         report(a.out,rows)
+    if a.baseline:
+        baseline=json.loads(a.baseline.read_text())["cases"]
+        comparisons=[]
+        for row in rows:
+            previous=baseline.get(row["case"])
+            if previous and row["status"]=="ok":
+                comparisons.append({"case":row["case"],"before":previous,
+                    "after":{k:row[k] for k in previous if k in row},
+                    "delta_miou":row["miou"]-previous["miou"]})
+        if len(comparisons)!=len(baseline):
+            print("Baseline coverage mismatch",len(comparisons),len(baseline),flush=True)
+            return 1
+        result={"cases":comparisons,
+                "mean_before":float(np.mean([r["before"]["miou"] for r in comparisons])),
+                "mean_after":float(np.mean([r["after"]["miou"] for r in comparisons])),
+                "regressions":[r["case"] for r in comparisons if r["delta_miou"]<-.05]}
+        (a.out/"baseline_comparison.json").write_text(json.dumps(result,indent=2))
+        print("BASELINE:",result["mean_before"],"->",result["mean_after"],"regressions:",result["regressions"],flush=True)
     if any(r["status"]!="ok" for r in rows): return 1
     if a.strict and any(r.get("warnings") for r in rows): return 1
     return 0

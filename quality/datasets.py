@@ -72,16 +72,16 @@ def synthetic(root):
 def ipa(root, source, revision):
     maps=source/"ipa_room_segmentation/common/files/test_maps"
     found=0
-    for gt in sorted(maps.rglob("*_gt.png")):
-        stem=gt.stem[:-3]
+    for gt in sorted(set(maps.rglob("*_gt.png")) | set(maps.rglob("*_gt_segmentation.png"))):
+        stem=gt.stem.removesuffix("_segmentation").removesuffix("_gt")
         images=[gt.with_name(stem+suffix+'.png') for suffix in ('','_furnitures','_trashbins','_furnitures_trashbins','_trashbins_furnitures')]
         images=[im for im in images if im.is_file() and not im.stem.endswith('_gt')]
         if not images:
             print('No exact image pair:',gt)
             continue
         for image in images:
-            specific=image.with_name(image.stem+'_gt.png')
-            if specific.exists() and specific!=gt: continue
+            specifics=[image.with_name(image.stem+suffix) for suffix in ("_gt.png","_gt_segmentation.png")]
+            if any(x.exists() and x!=gt for x in specifics): continue
             raw=cv2.imread(str(image),0); mask=cv2.imread(str(gt),0)
             if raw is None or mask is None or raw.shape!=mask.shape:
                 raise ValueError(f"Invalid pair: {image} {gt}")
