@@ -212,36 +212,15 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                                        cfg.alignmentConfig);
     if (aligned.empty())
         aligned = raw8u.clone();
-    mapInfo.height = aligned.rows;
-    mapInfo.width = aligned.cols;
-    mapInfo.theta += alignmentAngle;
 
     auto [rank, crop] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                 cfg.denoiseConfig,
                                                                 mapInfo.resolution);
-    {
-        // Account for cropping when translating pixel coords to the world frame.
-        int newWidth  = aligned.cols - crop.left - crop.right;
-        int newHeight = aligned.rows - crop.top  - crop.bottom;
-        if (newWidth > 0 && newHeight > 0) {
-            double dx = crop.left   * mapInfo.resolution;
-            double dy = crop.bottom * mapInfo.resolution;
-            double c  = std::cos(mapInfo.theta);
-            double s  = std::sin(mapInfo.theta);
-            mapInfo.originX += dx * c - dy * s;
-            mapInfo.originY += dx * s + dy * c;
-            mapInfo.width  = rank.cols;
-            mapInfo.height = rank.rows;
-        }
-    }
-
-    cv::Mat1b binaryDilated = erodeBinary(rank, cfg.dilateConfig.kernelSize,
-                                          cfg.dilateConfig.iterations);
-
-    LabelsInfo labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
-    auto zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
-
-    cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
+    mapInfo = alignedCropMapInfo(mapInfo, alignmentAngle, crop.left,
+                                 crop.top, rank.cols, rank.rows);
+    LabelsInfo labels = computePipelineSeeds(rank, cfg.dilateConfig, seg_params);
+    auto zones = segmentByGaussianThreshold(rank, labels, seg_params);
+    cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);
     for (const auto &z : zones)
         segmentation.setTo(z.label, z.mask);
 
@@ -321,6 +300,12 @@ public:
 private:
     void mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
     {
+        if (!msg->info.width || !msg->info.height ||
+            msg->data.size() != static_cast<size_t>(msg->info.width) * msg->info.height ||
+            !std::isfinite(msg->info.resolution) || msg->info.resolution <= 0) {
+            RCLCPP_ERROR(this->get_logger(), "Invalid occupancy grid dimensions or resolution");
+            return;
+        }
         cv::Mat1b map(msg->info.height, msg->info.width);
         for (size_t y = 0; y < msg->info.height; ++y)
         {
@@ -348,11 +333,14 @@ private:
 
         cv::Mat vis;
         std::vector<AgentZoneInfo> agent_zones;
-        std::string pddl = generatePddlFromMap(map, config_,
-                                              seg_params_,
-                                              start_zone_, goal_zone_, &vis,
-                                              &agent_zones,
-                                              chain_approx_method_);
+        std::string pddl;
+        try {
+            pddl = generatePddlFromMap(map, config_, seg_params_, start_zone_,
+                                        goal_zone_, &vis, &agent_zones, chain_approx_method_);
+        } catch (const std::exception& e) {
+            RCLCPP_ERROR(this->get_logger(), "Map segmentation failed: %s", e.what());
+            return;
+        }
 
         if(!isHeadlessMode())
         {
