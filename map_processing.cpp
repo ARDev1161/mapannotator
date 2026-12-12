@@ -18,12 +18,13 @@
 #include "mapgraph/zone_graph_dot.hpp"
 #include "mapgraph/zone_graph_draw.hpp"
 #include "segmentation/endpoints.h"
+#include "segmentation/room_wall_support.hpp"
 #include "segmentation/zoneclassifier.h"
 #include "utils.hpp"
 
 using namespace mapping;
 
-cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap) {
+cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap,double supportedFallbackResolution) {
   CV_Assert(!wallFreeMap.empty() && wallFreeMap.type() == CV_8UC1);
 
   cv::Mat1b wallMask;
@@ -175,6 +176,32 @@ cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap) {
                         epInfo.maxDistanceAlong,
                         static_cast<int>(i)});
     }
+  }
+
+  if (supportedFallbackResolution > 0.0) {
+    CV_Assert(std::isfinite(supportedFallbackResolution));
+    auto supported = room_wall_support::exteriorConnected(wallMask);
+    cv::bitwise_or(supported, room_wall_support::wallShaped(
+        wallMask, 1.0 / supportedFallbackResolution, true), supported);
+    std::vector<room_wall_support::Ray> measured;
+    measured.reserve(active.size());
+    for (const auto &e : active) {
+      const cv::Point p(cvRound(e.start.x), cvRound(e.start.y));
+      measured.push_back({e.start, e.dir, supported(p) != 0});
+    }
+    std::vector<ActiveEndpoint> kept;
+    kept.reserve(active.size());
+    const float searchPx = static_cast<float>(1.50 / supportedFallbackResolution);
+    for (size_t i = 0; i < active.size(); ++i) {
+      if (measured[i].exterior) {
+        kept.push_back(active[i]);
+      } else if (const auto reach = room_wall_support::pairReach(measured[i], measured, searchPx)) {
+        auto candidate = active[i];
+        candidate.maxDistance = std::min(candidate.maxDistance, *reach);
+        kept.push_back(candidate);
+      }
+    }
+    active.swap(kept);
   }
 
   const int maxSteps = result.rows + result.cols;
@@ -898,7 +925,7 @@ segmentByGaussianThreshold(const cv::Mat1b &inputBinary, LabelsInfo &labels,
   if (!todo.empty()) {
       cv::Mat out;
       cv::Mat1b occ = LabelMapping::buildOccupancyMask(src255, allZones);
-      cv::Mat1b extended = extendWallsUntilHit(srcBinary);
+      cv::Mat1b extended = extendWallsUntilHit(srcBinary,params.supportedFallbackResolution);
 
       // Добавляем продлённые стены в маску занятых
       cv::bitwise_or(occ, extended, occ);
