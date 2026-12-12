@@ -24,10 +24,10 @@ def normalize(gray, mode):
     return result
 
 
-def score(gray, spec, scale, matching, mode):
+def score(gray, spec, scale, matching, mode, *, observer=observe):
     raw = normalize(gray, mode)
     origin = (np.asarray(raw.shape[::-1]) - 1) * .5
-    predicted = propose(raw, scale)
+    predicted = propose(raw, scale, observer=observer)
     reduced = set(range(len(predicted)))
     doors = []
     for name, x, y, angle in spec["openings"]:
@@ -39,7 +39,7 @@ def score(gray, spec, scale, matching, mode):
         if j is not None:
             reduced.remove(j)
         doors.append({"name":name,"at_px":[x,y],"match":predicted[j] if j is not None else None,
-                      "supplied_pose_diagnostic":observe(raw, scale, angle, offset_xy_m=xy)})
+                      "supplied_pose_diagnostic":observer(raw, scale, angle, offset_xy_m=xy)})
     negatives = []
     for name, x, y in spec["negative"]:
         xy = ((x-origin[0])*scale, (y-origin[1])*scale)
@@ -60,7 +60,7 @@ def read_pinned(folder, spec):
         return np.asarray(src.convert("L"))
 
 
-def thin_wall_controls():
+def thin_wall_controls(*, observer=observe):
     """New analytic rasters with fixed 1.90m opening and decreasing wall thickness."""
     rows = []
     for thickness in (.05, .10, .20, .36):
@@ -71,9 +71,9 @@ def thin_wall_controls():
                 inside = (abs(u) < 4.10) & (abs(v) < 4.50)
                 wall = (abs(u) <= thickness * .5) & (abs(v) > .95)
                 raw = np.where(inside & ~wall, FREE, OCCUPIED).astype(np.uint8)
-                blind = propose(raw, scale)
+                blind = propose(raw, scale, observer=observer)
                 rows.append({"thickness_m":thickness, "resolution":scale, "angle_deg":angle,
-                             "supplied_supported":observe(raw, scale, angle)["wall_backed"],
+                             "supplied_supported":observer(raw, scale, angle)["wall_backed"],
                              "blind_hit":any(math.hypot(*c["xy_m"]) <= .22 and
                                          angle_distance(angle, c["bearing_deg"]) <= 15 for c in blind)})
     return rows

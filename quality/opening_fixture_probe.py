@@ -65,7 +65,8 @@ def render(case):
     return raw, meters
 
 
-def observe(raw, resolution, angle_deg, *, offset_xy_m=(0.,0.)):
+def observe(raw, resolution, angle_deg, *, offset_xy_m=(0.,0.),
+            trace_reach=None, trace_length_m=None):
     """Inspect the supplied center and bearing in raw geometry, without truth labels."""
     if raw.ndim!=2 or min(raw.shape)<3 or not np.isfinite(resolution) or resolution<=0:
         raise ValueError("need a 2-D occupancy map and positive metric cell size")
@@ -106,9 +107,17 @@ def observe(raw, resolution, angle_deg, *, offset_xy_m=(0.,0.)):
         samples=[bool(cell(u,v)==OCCUPIED) for v in vv for u in (-.08,0.,.08)]
         shoulder_fractions.append(sum(samples)/len(samples))
     adjacent=[cell(u,v)==FREE for u in (-.60,.60) for v in (0.,left/2,right/2)]
-    wall_backed=min(shoulder_fractions)>=.80 and all(adjacent)
+    reach = []
+    if trace_reach is not None:
+        reach = [trace_reach(raw, resolution, point(0, bound), c, s, sign)
+                 for bound, sign in ((left, -1), (right, 1))]
+    sustained = (min(shoulder_fractions) >= .80 if not reach else
+                 min(reach) >= trace_length_m - resolution / 2)
+    wall_backed = sustained and all(adjacent)
     result={"wall_backed":wall_backed,"width_m":round(width,6),
             "shoulders":[round(x,6) for x in shoulder_fractions],"cut":"untested"}
+    if reach:
+        result["observed_trace_m"] = [round(x, 6) for x in reach]
     if not wall_backed:
         return result
     free=raw==FREE
