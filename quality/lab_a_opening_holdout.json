@@ -1,0 +1,9 @@
+{
+  "upstream_commit": "986c18384ed884dadd3bc857cd0c47c13b7d4716",
+  "file": "lab_a_scan.png",
+  "git_blob": "21610d901219341e1c4ea56c49b7f686ef7148a2",
+  "scope": "Seven visible top-corridor gaps marked on original scan before running predictions; partial geometry labels, not surveyed door or clearance ground truth.",
+  "local_evaluation_width_px": 17,
+  "openings": [["nw-west",155,122,90],["nw-east",177,122,90],["mid-west",319,122,90],["mid-east",341,122,90],["ne-west",483,122,90],["ne-east",505,122,90],["east",587,122,90]],
+  "negative": [["intact-wall-a",212,122],["intact-wall-b",403,122],["intact-wall-c",610,122]]
+}
