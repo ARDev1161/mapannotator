@@ -24,7 +24,8 @@
 
 using namespace mapping;
 
-cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap,double supportedFallbackResolution) {
+cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap,double supportedFallbackResolution,
+                               const cv::Mat1b &priorOccupied) {
   CV_Assert(!wallFreeMap.empty() && wallFreeMap.type() == CV_8UC1);
 
   cv::Mat1b wallMask;
@@ -199,6 +200,15 @@ cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap,double supportedFallb
         auto candidate = active[i];
         candidate.maxDistance = std::min(candidate.maxDistance, *reach);
         kept.push_back(candidate);
+      } else {
+        const auto &ln=lines[active[i].lineIdx];
+        const double length=std::hypot(ln[2]-ln[0],ln[3]-ln[1]);
+        if (const auto reach=room_wall_support::priorRoomReach(measured[i],wallMask,
+                priorOccupied,length,1.0/supportedFallbackResolution,active[i].maxDistance)) {
+          auto candidate=active[i];
+          candidate.maxDistance=*reach;
+          kept.push_back(candidate);
+        }
       }
     }
     active.swap(kept);
@@ -925,7 +935,7 @@ segmentByGaussianThreshold(const cv::Mat1b &inputBinary, LabelsInfo &labels,
   if (!todo.empty()) {
       cv::Mat out;
       cv::Mat1b occ = LabelMapping::buildOccupancyMask(src255, allZones);
-      cv::Mat1b extended = extendWallsUntilHit(srcBinary,params.supportedFallbackResolution);
+      cv::Mat1b extended = extendWallsUntilHit(srcBinary,params.supportedFallbackResolution,occ);
 
       // Добавляем продлённые стены в маску занятых
       cv::bitwise_or(occ, extended, occ);
