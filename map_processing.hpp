@@ -12,11 +12,13 @@
 
 /**
  * @brief Найти прямые стены и продлить их до ближайшей стены или границы карты.
- * @param wallFreeMap Бинарная карта (0 = стена, 255 = свободно).
+ * @param wallFreeMap Бинарная карта (0 = стена, ненулевое = свободно).
+ * @param priorOccupied Необязательная маска стен и уже выделенных зон того же размера.
  * @return Копия карты с дорисованными продолжениями стен (0 там, где стена).
  */
 cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap,
-                            double supportedFallbackResolution = 0.0);
+                            double supportedFallbackResolution = 0.0,
+                            const cv::Mat1b &priorOccupied = {});
 
 /**
  * @brief Tunables for the Gaussian threshold segmentation pipeline.

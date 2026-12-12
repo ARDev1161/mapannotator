@@ -92,4 +92,38 @@ inline std::optional<float> pairReach(const Ray &from, const std::vector<Ray> &e
     }
     return std::isfinite(best) ? std::optional<float>{best} : std::nullopt;
 }
+// A detached wall can meet an earlier isolated room over a short gap even
+// if the target has no opposing Hough endpoint. Never extend into open space
+// on this evidence: check the same raster steps and distance cap as the grower.
+inline std::optional<float> priorRoomReach(
+    const Ray &from, const cv::Mat1b &walls, const cv::Mat1b &priorOccupied,
+    double lineLengthPx, double pxPerMetre, float originalLimit)
+{
+    if (priorOccupied.empty() || lineLengthPx < 2.0*pxPerMetre)
+        return std::nullopt;
+    const float maximum=std::min(originalLimit, static_cast<float>(.5*pxPerMetre));
+    if (!(maximum>=1.0f)) return std::nullopt;
+    auto pos=from.start;
+    auto cell=cv::Point(cvRound(pos.x),cvRound(pos.y));
+    const cv::Rect bounds(0,0,walls.cols,walls.rows);
+    if (!bounds.contains(cell) || !walls(cell)) return std::nullopt;
+    bool crossedFree=false;
+    // Include the original grower's own repeated rounded-cell stop.
+    for (int count=0;count<walls.rows+walls.cols;++count) {
+        pos+=from.direction;
+        const float along=(pos-from.start).dot(from.direction);
+        if (along>maximum) break;
+        const cv::Point next(cvRound(pos.x),cvRound(pos.y));
+        if (next==cell || !bounds.contains(next)) break;
+        cell=next;
+        if (walls(cell)) {
+            if (crossedFree) break;
+        } else if (priorOccupied(cell)) {
+            return crossedFree ? std::optional<float>{along} : std::nullopt;
+        } else {
+            crossedFree=true;
+        }
+    }
+    return std::nullopt;
+}
 } // namespace room_wall_support

@@ -41,4 +41,22 @@ int main() {
     for (const auto &bad : {furniture,across,away,perpendicular})
         assert(!room_wall_support::pairReach(fragment,{bad},30));
     assert(!room_wall_support::pairReach(fragment,{wall},10));
+    // A short fragment can close a room against an already segmented mask.
+    // The origin's original wall and unrelated walls are not prior-room evidence.
+    cv::Mat1b prior(64,64,uchar(0));
+    prior(cv::Rect(30,30,5,1)).setTo(255);
+    auto claimed=prior.clone();
+    claimed.col(38).setTo(255);
+    const Ray outgoing{{34.f,30.f},{1.f,0.f},false};
+    assert(room_wall_support::priorRoomReach(outgoing,prior,claimed,50,20,100)==4.f);
+    assert(!room_wall_support::priorRoomReach(outgoing,prior,prior,50,20,100));
+    assert(!room_wall_support::priorRoomReach(outgoing,prior,claimed,39,20,100));
+    assert(!room_wall_support::priorRoomReach(outgoing,prior,claimed,50,20,3));
+    auto unrelated=prior.clone();
+    unrelated.col(36).setTo(255);
+    assert(!room_wall_support::priorRoomReach(outgoing,unrelated,claimed,50,20,100));
+    const Ray adjacent{{38.f,30.f},{1.f,0.f},false};
+    prior.col(38).setTo(255);
+    claimed.col(39).setTo(255);
+    assert(!room_wall_support::priorRoomReach(adjacent,prior,claimed,50,20,100));
 }

@@ -88,6 +88,9 @@ jobs:
           if [ "$STRICT" = true ]; then args+=(--strict); fi
           if [ "${{ matrix.suite }}" = synthetic ]; then args+=(--baseline quality/baseline-main.json); fi
           python3 quality/evaluate.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --dataset dataset --out results "${args[@]}"
+      - name: Check room fallback on pinned Office E input
+        if: matrix.suite == 'ipa'
+        run: python3 quality/check_prior_room_bridge.py "$RUNNER_TEMP/quality-build/mapannotator" dataset results
       - name: Score physical portals on independently authored fixtures
         if: ${{ !cancelled() && matrix.suite == 'synthetic' && steps.build_instrumented.outcome == 'success' }}
         env:
