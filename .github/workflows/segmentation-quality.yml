@@ -86,7 +86,13 @@ jobs:
         run: |
           args=()
           if [ "$STRICT" = true ]; then args+=(--strict); fi
-          if [ "${{ matrix.suite }}" = synthetic ]; then args+=(--baseline quality/baseline-main.json); fi
+          if [ "${{ matrix.suite }}" = ipa ]; then
+            # The full-size Office G family can exceed 120 s on slower runners.
+            # Keep the same maps, repetition count and quality gates.
+            args+=(--timeout 240)
+          else
+            args+=(--baseline quality/baseline-main.json)
+          fi
           python3 quality/evaluate.py --binary "$RUNNER_TEMP/quality-build/mapannotator" --dataset dataset --out results "${args[@]}"
       - name: Check room fallback on pinned Office E input
         if: matrix.suite == 'ipa'
