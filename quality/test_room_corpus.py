@@ -23,3 +23,4 @@ class RoomCorpusTest(unittest.TestCase):
         self.assertFalse(meets_gate({**row,"missed_rooms":1}))
         self.assertFalse(meets_gate({**row,"min_room_iou":.749}))
         self.assertFalse(meets_gate({**row,"pred_zones":4}))
+        self.assertIs(meets_gate({**row,"exact_label_determinism":None}),False)

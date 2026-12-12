@@ -29,7 +29,7 @@ def classify(truth, ious):
 
 def meets_gate(row):
     return (row["status"]=="ok" and row["miou"]>=.90 and row["min_room_iou"]>=.75
-            and row["coverage"]>=.98 and row["exact_label_determinism"]
+            and row["coverage"]>=.98 and row["exact_label_determinism"] is True
             and row["truth_zones"]==row["pred_zones"]
             and not any(row[k] for k in ("missed_rooms","split_excess","merge_excess","overlap_pixels")))
 

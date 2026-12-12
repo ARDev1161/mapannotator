@@ -74,6 +74,12 @@ jobs:
           else
             python3 quality/datasets.py dataset
           fi
+      - name: Check opt-in room fallback profile
+        if: matrix.suite == 'synthetic'
+        run: |
+          c++ -std=c++17 -I. quality/test_room_wall_support.cpp $(pkg-config --cflags --libs opencv4) -o "$RUNNER_TEMP/test_room_wall_support"
+          "$RUNNER_TEMP/test_room_wall_support"
+          python3 quality/check_supported_fallback_rays.py "$RUNNER_TEMP/quality-build/mapannotator" dataset/synthetic
       - name: Evaluate
         env:
           STRICT: ${{ inputs.strict || false }}

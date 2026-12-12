@@ -15,7 +15,8 @@
  * @param wallFreeMap Бинарная карта (0 = стена, 255 = свободно).
  * @return Копия карты с дорисованными продолжениями стен (0 там, где стена).
  */
-cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap);
+cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap,
+                            double supportedFallbackResolution = 0.0);
 
 /**
  * @brief Tunables for the Gaussian threshold segmentation pipeline.
@@ -26,6 +27,7 @@ struct SegmentationParams
     double sigmaStep = 0.25;      ///< Sigma increment for each iteration.
     double threshold = 0.5;       ///< Threshold used after Gaussian blur (0..1 scale).
     double seedClearancePx = 0.0; ///< minimal distance from seeds to obstacles (pixels)
+    double supportedFallbackResolution = 0.0; ///< Opt-in geometric ray support; metres per pixel, zero is legacy.
 };
 
 /** Shared CLI/ROS seed generation. Morphology affects seeds, not zone coverage. */

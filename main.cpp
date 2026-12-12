@@ -181,6 +181,7 @@ int main(int argc, char** argv)
         if (s["max_iter"]) segParams.maxIter = s["max_iter"].as<int>();
         if (s["sigma_step"]) segParams.sigmaStep = s["sigma_step"].as<double>();
         if (s["threshold"]) segParams.threshold = s["threshold"].as<double>();
+        if (s["supported_fallback_rays"].as<bool>(false)) segParams.supportedFallbackResolution = resolution;
     }
 
     // Shared seed generation; segment the full free mask, not the eroded mask.
