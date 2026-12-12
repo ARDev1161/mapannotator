@@ -1,0 +1,67 @@
+name: Room segmentation occupied-area A/B
+on:
+  push:
+    branches: [test/room-area-filter-ab]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture:
+          - {suite: synthetic, archive: 16488986458, sha: 638ce3b839c061a8b82d3c3c0d81d1f7279d0c524c869ad93283e7d5756d6d50, shard: 0, shards: 1, expected: 32}
+          - {suite: ipa, archive: 16489782120, sha: c7173c3ed03ba0899b787716115e5acd321c56a61cd2b3c4c0131ba95ede9956, shard: 0, shards: 4, expected: 20}
+          - {suite: ipa, archive: 16489782120, sha: c7173c3ed03ba0899b787716115e5acd321c56a61cd2b3c4c0131ba95ede9956, shard: 1, shards: 4, expected: 20}
+          - {suite: ipa, archive: 16489782120, sha: c7173c3ed03ba0899b787716115e5acd321c56a61cd2b3c4c0131ba95ede9956, shard: 2, shards: 4, expected: 19}
+          - {suite: ipa, archive: 16489782120, sha: c7173c3ed03ba0899b787716115e5acd321c56a61cd2b3c4c0131ba95ede9956, shard: 3, shards: 4, expected: 19}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install CLI and scoring dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libopencv-dev libyaml-cpp-dev python3-opencv python3-numpy python3-scipy
+      - name: Verify benchmark harness and instrument a temporary CLI
+        run: |
+          python3 -m unittest discover -s quality -p test_denoise_area_ab.py
+          mkdir -p "$RUNNER_TEMP/source"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+          python3 quality/instrument.py main.cpp "$RUNNER_TEMP/source/main.cpp"
+          cmake -S "$RUNNER_TEMP/source" -B "$RUNNER_TEMP/build" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/build" -j2
+      - name: Verify and extract fixed inputs and independent room references
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ matrix.fixture.archive }}
+          SHA: ${{ matrix.fixture.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARCHIVE/zip" > pinned.zip
+          echo "$SHA  pinned.zip" | sha256sum -c -
+          unzip -tq pinned.zip
+          unzip -q pinned.zip 'dataset/*'
+      - name: Evaluate the same CLI with and without occupied-area filtering
+        env:
+          SUITE: ${{ matrix.fixture.suite }}
+          SHARD: ${{ matrix.fixture.shard }}
+          SHARDS: ${{ matrix.fixture.shards }}
+          EXPECTED: ${{ matrix.fixture.expected }}
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: |
+          mkdir -p results
+          git rev-parse HEAD > results/commit.txt
+          python3 quality/denoise_area_ab.py "$RUNNER_TEMP/build/mapannotator" "dataset/$SUITE" results/area.json --shard "$SHARD" --shards "$SHARDS"
+          python3 -c 'import json, os; from pathlib import Path; assert len(json.loads(Path("results/area.json").read_text())) == int(os.environ["EXPECTED"])'
+          (cd results; sha256sum area.json commit.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: area-ab-${{ matrix.fixture.suite }}-${{ matrix.fixture.shard }}
+          path: results/
+          if-no-files-found: error
