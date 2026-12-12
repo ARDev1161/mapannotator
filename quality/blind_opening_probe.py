@@ -31,7 +31,7 @@ def center_open_gap(raw, resolution, at, angle):
     return tuple(map(float, start + sum(stops) / 2 * tangent))
 
 
-def propose(raw, resolution):
+def propose(raw, resolution, *, observer=observe):
     """Use only the original occupied cells and resolution, no predicted or reference masks."""
     if raw.ndim != 2 or min(raw.shape) < 3 or not np.isfinite(resolution) or resolution <= 0:
         raise ValueError("need 2-D occupancy and a positive metric cell size")
@@ -58,10 +58,10 @@ def propose(raw, resolution):
             rad = math.radians(angle)
             for shift in (0., -.05, .05, -.10, .10):
                 at = (float(x + shift * math.cos(rad)), float(y + shift * math.sin(rad)))
-                row = observe(raw, resolution, angle, offset_xy_m=at)
+                row = observer(raw, resolution, angle, offset_xy_m=at)
                 if row["wall_backed"] and row["cut"] in ("alternate", "disconnects"):
                     mid = center_open_gap(raw, resolution, at, angle)
-                    refined = observe(raw, resolution, angle, offset_xy_m=mid)
+                    refined = observer(raw, resolution, angle, offset_xy_m=mid)
                     if refined["wall_backed"] and refined["cut"] in ("alternate", "disconnects"):
                         found.append((abs(da), abs(shift), mid, angle, refined))
         if found:
@@ -117,10 +117,10 @@ def angle_distance(a, b):
     return abs((a - b + 90) % 180 - 90)
 
 
-def score(case):
+def score(case, *, observer=observe):
     """Fixture metadata is used only after predictions, for center/bearing scoring."""
     raw, resolution = render(case)
-    predictions = propose(raw, resolution)
+    predictions = propose(raw, resolution, observer=observer)
     v_centers = {"wide_door": (0.,), "offset_door": (-.35,), "two_doors": (0., 2.75)}.get(case.kind, ())
     rad = math.radians(case.angle_deg)
     remaining = set(range(len(predictions)))
