@@ -80,7 +80,7 @@ inline LabelsInfo LabelMapping::getCentroids(const cv::Mat1b &binaryImage, bool 
     // ── 2.   Connected Components + центроиды ───────────────────────────────
     cv::Mat1i labels, stats;
     cv::Mat1d centers; // rows = numLabels, cols = 2 (x,y)
-    int nLabels = cv::connectedComponentsWithStats(mask, labels, stats, centers, 8, CV_32S);
+    int nLabels = connectedComponentsWithStatsST(mask, labels, stats, centers, 8, CV_32S);
 
     // ── 3.   Sparse‑карта центроидов (CV_32S) ───────────────────────────────
     cv::Mat1i centLbl = cv::Mat::zeros(mask.size(), CV_32S);
@@ -237,7 +237,7 @@ std::vector<ZoneMask> LabelMapping::extractIsolatedZones(
 
     /* ─ 2. Размечаем компоненты свободного пространства ───────────────────── */
     cv::Mat1i comp; // CV_32S
-    int nComp = cv::connectedComponents(walkMask, comp, 8, CV_32S);
+    int nComp = connectedComponentsST(walkMask, comp, 8, CV_32S);
 
     /* ─ 3. Считаем, сколько центроидов в каждой компоненте ────────────────── */
     std::unordered_map<int, std::vector<int>> bindings; // compID → labels

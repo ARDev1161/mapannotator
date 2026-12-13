@@ -371,4 +371,42 @@ int checkMatCompatibility(const cv::Mat& m0, const cv::Mat& m1, const Mats&... r
     return checkMatCompatibility(pack);
 }
 
+/**
+ * Connected components that are safe with OpenCV 4.5.5 on the RB3.
+ *
+ * OpenCV 4.5.5 labelling reads the output label buffer before writing it
+ * (valgrind: uninitialised reads in connectedComponentsWithStats). In a fresh
+ * process the heap is zero and it works; in mapannotator the reused heap holds
+ * garbage, a label like 0x01010101 indexes the union-find table and the node
+ * segfaults on the robot. So the labels are zeroed before the call (create()
+ * keeps that buffer), and labelling runs single-threaded, as the parallel TBB
+ * path shows the same reads. The maps are small, so the cost is negligible.
+ */
+struct OpenCvSingleThread {
+    int prev;
+    OpenCvSingleThread() : prev(cv::getNumThreads()) { cv::setNumThreads(1); }
+    ~OpenCvSingleThread() { cv::setNumThreads(prev); }
+    OpenCvSingleThread(const OpenCvSingleThread &) = delete;
+    OpenCvSingleThread &operator=(const OpenCvSingleThread &) = delete;
+};
+
+inline int connectedComponentsST(cv::InputArray image, cv::OutputArray labels,
+                                 int connectivity = 8, int ltype = CV_32S)
+{
+    OpenCvSingleThread guard;
+    labels.create(image.size(), ltype);
+    labels.setTo(cv::Scalar::all(0));
+    return cv::connectedComponents(image, labels, connectivity, ltype);
+}
+
+inline int connectedComponentsWithStatsST(cv::InputArray image, cv::OutputArray labels,
+                                          cv::OutputArray stats, cv::OutputArray centroids,
+                                          int connectivity = 8, int ltype = CV_32S)
+{
+    OpenCvSingleThread guard;
+    labels.create(image.size(), ltype);
+    labels.setTo(cv::Scalar::all(0));
+    return cv::connectedComponentsWithStats(image, labels, stats, centroids, connectivity, ltype);
+}
+
 #endif // UTILS_H

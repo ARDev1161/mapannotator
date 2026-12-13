@@ -182,7 +182,7 @@ cv::Mat Segmentation::removeSmallConnectedComponents(const cv::Mat& src, const s
 
     // Находим связанные компоненты
     cv::Mat labels, stats, centroids;
-    int num_components = cv::connectedComponentsWithStats(src_uint8, labels, stats, centroids, connectivity, CV_32S);
+    int num_components = connectedComponentsWithStatsST(src_uint8, labels, stats, centroids, connectivity, CV_32S);
 
     // Собираем размеры найденных компонентов (пропуская фон с меткой 0)
     std::vector<int> sizes;
@@ -256,7 +256,7 @@ cv::Mat Segmentation::generateGaussianSeeds(const cv::Mat& src, const cv::Mat& b
     binary.convertTo(binary_uint8, CV_8U, 255.0);
     cv::Mat inv = makeInvert(binary_uint8);
     cv::Mat labels;
-    cv::connectedComponents(inv, labels, 8, CV_32S);
+    connectedComponentsST(inv, labels, 8, CV_32S);
     for (int y = 0; y < labels.rows; y++) {
         for (int x = 0; x < labels.cols; x++) {
             if (background_mask.at<uchar>(y, x) != 0) {

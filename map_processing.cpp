@@ -464,7 +464,7 @@ static int mergeLonelyFreeAreas(cv::Mat1b &occ, const cv::Mat1b &background,
   cv::bitwise_and(occ == 0, background, freeMask);
 
   cv::Mat1i compLabels;
-  int nComp = cv::connectedComponents(freeMask, compLabels, 8, CV_32S);
+  int nComp = connectedComponentsST(freeMask, compLabels, 8, CV_32S);
 
   const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, {3, 3});
   int mergedCount = 0;
@@ -556,7 +556,7 @@ keepCentroidComponent(const std::unordered_map<int, cv::Point> &centroids,
     }
 
     cv::Mat1i labels;
-    cv::connectedComponents(m, labels, 8, CV_32S);
+    connectedComponentsST(m, labels, 8, CV_32S);
 
     int compLbl = labels.at<int>(c);
 
