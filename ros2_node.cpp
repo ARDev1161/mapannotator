@@ -1,3 +1,4 @@
+#include <chrono>
 #include <rclcpp/rclcpp.hpp>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -310,12 +311,22 @@ public:
 
         start_zone_ = this->declare_parameter("start_zone", std::string("ROBOT_CUR_ZONE"));
         goal_zone_  = this->declare_parameter("goal_zone", std::string("ROBOT_GOAL_ZONE"));
+        // SLAM republishes /map about twice a second and a full segmentation
+        // costs more than a core on the RB3. Segment the first map at once, then
+        // at most once per min_period_s using the newest map received (0 = every map).
+        min_period_s_ = this->declare_parameter("min_period_s", 10.0);
 
         // /map is latched (TRANSIENT_LOCAL) by map_server/slam_toolbox; a VOLATILE
         // subscription would miss a map published before this node started.
         map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
             map_topic_, rclcpp::QoS(1).reliable().transient_local(),
             std::bind(&MapAnnotatorNode::mapCallback, this, _1));
+        if (min_period_s_ > 0.0)
+        {
+            throttle_timer_ = this->create_wall_timer(
+                std::chrono::duration<double>(min_period_s_),
+                std::bind(&MapAnnotatorNode::processPendingMap, this));
+        }
         pddl_pub_ = this->create_publisher<std_msgs::msg::String>(pddl_topic_, 10);
         segmentation_pub_ = this->create_publisher<sensor_msgs::msg::Image>(segmentation_topic_, 10);
         // Latched so an rc_agent that starts later still receives the last zones.
@@ -325,6 +336,27 @@ public:
 
 private:
     void mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+    {
+        if (min_period_s_ <= 0.0 || !processed_once_)
+        {
+            processed_once_ = true;
+            pending_map_.reset();
+            processMap(msg);
+            return;
+        }
+        pending_map_ = msg; // the timer segments the newest one
+    }
+
+    void processPendingMap()
+    {
+        if (!pending_map_)
+            return;
+        auto msg = std::move(pending_map_);
+        pending_map_.reset();
+        processMap(msg);
+    }
+
+    void processMap(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
     {
         cv::Mat1b map(msg->info.height, msg->info.width);
         for (size_t y = 0; y < msg->info.height; ++y)
@@ -405,6 +437,10 @@ private:
     }
 
     rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
+    rclcpp::TimerBase::SharedPtr throttle_timer_;
+    nav_msgs::msg::OccupancyGrid::SharedPtr pending_map_;
+    double min_period_s_{10.0};
+    bool processed_once_{false};
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pddl_pub_;
     rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr segmentation_pub_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr rc_agent_pub_;
