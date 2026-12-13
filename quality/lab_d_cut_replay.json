@@ -1,0 +1,38 @@
+{
+  "baseline": {
+    "miou": 0.07815172219936038,
+    "missed_rooms": 138,
+    "coverage": 0.9988939335394127,
+    "merge_excess": 24,
+    "split_excess": 9,
+    "iou59": 0.771588840230281,
+    "label_digest": "10af961ea6f2d88d57c1b20d2001411637804c9c5763379a714da7a9bdff8fba",
+    "rank_digest": "9410661f87cdacf4b0e7765f86aee93e452671cedaf6ba2a52d7d40cc3bf1086",
+    "overlap": 0,
+    "captured59": 0
+  },
+  "r3": {
+    "miou": 0.0796304077170895,
+    "missed_rooms": 137,
+    "coverage": 0.9988939335394127,
+    "merge_excess": 24,
+    "split_excess": 10,
+    "iou59": 0.7205058269278453,
+    "label_digest": "54dbae0aaa3e594790eb7cef1b191527aa0b7be86190e0879bd719f91e41c8e2",
+    "rank_digest": "d6ee066bcb71ed835387ae7c0b6114c9e2f208af3056b0bcac43b265f6c1f13c",
+    "overlap": 0,
+    "captured59": 1275
+  },
+  "r3-cut-replay": {
+    "miou": 0.0816122899984876,
+    "missed_rooms": 137,
+    "coverage": 0.9988939335394127,
+    "merge_excess": 23,
+    "split_excess": 9,
+    "iou59": 0.771588840230281,
+    "label_digest": "20f35aa26496b45d6139087ee8a7420eca0685fffee56959d7b4e871bdf4f215",
+    "rank_digest": "d6ee066bcb71ed835387ae7c0b6114c9e2f208af3056b0bcac43b265f6c1f13c",
+    "overlap": 0,
+    "captured59": 0
+  }
+}
