@@ -1,0 +1,139 @@
+{
+  "ipa": {
+    "changed": [
+      {
+        "case": "lab_d_scan_furnitures",
+        "improvements": 4,
+        "iou_deltas": {
+          "29": [
+            0.09997102289191538,
+            0.1413861994774858
+          ],
+          "59": [
+            0.7205058269278453,
+            0.771588840230281
+          ],
+          "70": [
+            0.27205750224618147,
+            0.47385449457852397
+          ],
+          "77": [
+            0.0,
+            0.0010052777079668257
+          ]
+        },
+        "metrics": {
+          "merge_excess": [
+            24,
+            23
+          ],
+          "miou": [
+            0.0796304077170895,
+            0.0816122899984876
+          ],
+          "missed_rooms": [
+            137,
+            137
+          ],
+          "overlap_pixels": [
+            0,
+            0
+          ],
+          "split_excess": [
+            10,
+            9
+          ]
+        },
+        "proposals": [
+          "397 381 397 400 19",
+          "284 524 283 524 1"
+        ],
+        "regressions": 0
+      }
+    ],
+    "mIoU_direction": {
+      "equal": 77,
+      "up": 1
+    },
+    "metric_means": {
+      "candidate": {
+        "merge_excess": 11.461538461538462,
+        "miou": 0.664355409204903,
+        "missed_rooms": 46.61538461538461,
+        "overlap_pixels": 0.0,
+        "split_excess": 4.358974358974359
+      },
+      "r3": {
+        "merge_excess": 11.474358974358974,
+        "miou": 0.6643300004577056,
+        "missed_rooms": 46.61538461538461,
+        "overlap_pixels": 0.0,
+        "split_excess": 4.371794871794871
+      }
+    },
+    "metric_totals": {
+      "candidate": {
+        "merge_excess": 894,
+        "missed_rooms": 3636,
+        "overlap_pixels": 0,
+        "split_excess": 340
+      },
+      "r3": {
+        "merge_excess": 895,
+        "missed_rooms": 3636,
+        "overlap_pixels": 0,
+        "split_excess": 341
+      }
+    },
+    "n": 78,
+    "proposals": 7,
+    "strict_passes": {
+      "candidate": 4,
+      "r3": 4
+    },
+    "unchanged_labels": 77
+  },
+  "synthetic": {
+    "changed": [],
+    "mIoU_direction": {
+      "equal": 32
+    },
+    "metric_means": {
+      "candidate": {
+        "merge_excess": 0.0,
+        "miou": 0.9270659183576754,
+        "missed_rooms": 0.0,
+        "overlap_pixels": 0.0,
+        "split_excess": 0.53125
+      },
+      "r3": {
+        "merge_excess": 0.0,
+        "miou": 0.9270659183576754,
+        "missed_rooms": 0.0,
+        "overlap_pixels": 0.0,
+        "split_excess": 0.53125
+      }
+    },
+    "metric_totals": {
+      "candidate": {
+        "merge_excess": 0,
+        "missed_rooms": 0,
+        "overlap_pixels": 0,
+        "split_excess": 17
+      },
+      "r3": {
+        "merge_excess": 0,
+        "missed_rooms": 0,
+        "overlap_pixels": 0,
+        "split_excess": 17
+      }
+    },
+    "n": 32,
+    "proposals": 0,
+    "strict_passes": {
+      "candidate": 17,
+      "r3": 17
+    },
+    "unchanged_labels": 32
+  }
+}
