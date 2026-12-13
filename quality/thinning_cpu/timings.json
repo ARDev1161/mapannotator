@@ -1,0 +1,207 @@
+{
+  "authored-scale/apartment-10x": {
+    "input": "2ea64f3c9922960af106f19d30dde8762466ee3529f988fcb2f691e81b09589c",
+    "outputs": {
+      "prediction.png": "bab8b667715a814d5cb7c17ec79ae4d6c2eee87b7b4ee94fd3b6e98d0b21af24",
+      "preprocessed.png": "54e392d6ed74f0eb4776b0a107c4d68bf8a9843ac01f5bce8cad6d7dafaec2c8",
+      "quality_graph.tsv": "013fda5215e6b35e4db963db53a92a8ab9f2f81758a68c918120cd61078334f3"
+    },
+    "raw_s": [
+      {
+        "frontier": {
+          "cpu_s": 8.857999999999999,
+          "wall_s": 6.564900394000006
+        },
+        "stock": {
+          "cpu_s": 24.334,
+          "wall_s": 10.802574312000047
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 9.516,
+          "wall_s": 5.671921866999924
+        },
+        "stock": {
+          "cpu_s": 22.833,
+          "wall_s": 11.324935035999943
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 9.178,
+          "wall_s": 6.753331678999984
+        },
+        "stock": {
+          "cpu_s": 23.404,
+          "wall_s": 10.819612291999988
+        }
+      }
+    ],
+    "yaml": "b63a6bc59d1ed7e2a973b520d1dfeb99dc568db9eca08e23afcf0d42bcbba259"
+  },
+  "authored-scale/apartment-1x": {
+    "input": "f245169d3faa15f03ac6206422805ec1510f6d427072bfe0bbce9768574d2151",
+    "outputs": {
+      "prediction.png": "45eb1febce955d801cacaa26cfc147e7e6627c65ad5a353cb2a7bd467caf3d10",
+      "preprocessed.png": "4cdecd871bcfdc015ca2b559196b7d5b632f96576e6ec3df6585ca7c604e0aa8",
+      "quality_graph.tsv": "6e401aebf45ec4b86040ba13542de2cdbde98e54ca782a9c3c7cb33026b6b709"
+    },
+    "raw_s": [
+      {
+        "frontier": {
+          "cpu_s": 1.259,
+          "wall_s": 0.33588891199997306
+        },
+        "stock": {
+          "cpu_s": 1.284,
+          "wall_s": 0.35669692600004055
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 1.222,
+          "wall_s": 0.3424762480000254
+        },
+        "stock": {
+          "cpu_s": 1.182,
+          "wall_s": 0.301376406999907
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 1.129,
+          "wall_s": 0.29422839099993325
+        },
+        "stock": {
+          "cpu_s": 1.145,
+          "wall_s": 0.3263937829999577
+        }
+      }
+    ],
+    "yaml": "b63a6bc59d1ed7e2a973b520d1dfeb99dc568db9eca08e23afcf0d42bcbba259"
+  },
+  "authored-scale/apartment-20x": {
+    "input": "ce5d0c375f0b7d08962d888363028c1373fe6d07b0827a1d62d288f1a9ebf9cf",
+    "outputs": {
+      "prediction.png": "1e68cf29103712cf8e8fe3342959b509cd98c06178eec07f13e0c8c249bcb9b9",
+      "preprocessed.png": "bef21b00594c7dd077cdd4ddbec4dbddcae9f2366b8324e9ce1df09e856eb9c6",
+      "quality_graph.tsv": "4252726b9546211136ec138de33bb96e89a014b845c4cfaa85af343daac81321"
+    },
+    "raw_s": [
+      {
+        "frontier": {
+          "cpu_s": 24.89,
+          "wall_s": 18.25877070499996
+        },
+        "stock": {
+          "cpu_s": 53.163000000000004,
+          "wall_s": 28.983113410999977
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 24.4,
+          "wall_s": 24.768362049000075
+        },
+        "stock": {
+          "cpu_s": 51.766000000000005,
+          "wall_s": 32.256488350999916
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 24.584,
+          "wall_s": 18.841334211000003
+        },
+        "stock": {
+          "cpu_s": 52.269,
+          "wall_s": 29.399487193000027
+        }
+      }
+    ],
+    "yaml": "b63a6bc59d1ed7e2a973b520d1dfeb99dc568db9eca08e23afcf0d42bcbba259"
+  },
+  "ipa/lab_d_scan_furnitures": {
+    "input": "22d36009203964757721cfa2d5e5ada712e79c3376026bfe0dfaaca4646636d2",
+    "outputs": {
+      "prediction.png": "41f87422cfd49f7b1654f5a3f4d7c23595a437a09acf0080eaf2496263fefd30",
+      "preprocessed.png": "6be39a9b812e822b11f74f11dd7f7fd5e2b9715f5e1119991885671607d1d108",
+      "quality_graph.tsv": "0f9c140dbd94d407cbeac75ee45b13bec33b4e135510c347f4f6bd4df7a74271"
+    },
+    "raw_s": [
+      {
+        "frontier": {
+          "cpu_s": 3.23,
+          "wall_s": 1.0641144869999835
+        },
+        "stock": {
+          "cpu_s": 4.587,
+          "wall_s": 1.8223838169999453
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 3.1430000000000002,
+          "wall_s": 1.209856866999985
+        },
+        "stock": {
+          "cpu_s": 3.911,
+          "wall_s": 1.5752572799999598
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 2.9739999999999998,
+          "wall_s": 1.0634054110000761
+        },
+        "stock": {
+          "cpu_s": 3.577,
+          "wall_s": 1.519527824000079
+        }
+      }
+    ],
+    "yaml": "b63a6bc59d1ed7e2a973b520d1dfeb99dc568db9eca08e23afcf0d42bcbba259"
+  },
+  "ipa/office_g_furnitures": {
+    "input": "b68cd44bdc00636abdca1390ec3dc3f0c1c22535ec4dbf028cad252b96277b52",
+    "outputs": {
+      "prediction.png": "12020f8ee84dc0154d84354a6546cc6e00ea5668f41825ad980111c32ed23705",
+      "preprocessed.png": "e9cbd90bf030d552017f609ffba167ac69f1dbaf690f7788631a84e3e5b63f9b",
+      "quality_graph.tsv": "25d56bb3bcf92722907fc386bbc991fe3d0109a587f5ec70df30e888dbaf17a1"
+    },
+    "raw_s": [
+      {
+        "frontier": {
+          "cpu_s": 11.781,
+          "wall_s": 4.693557350999981
+        },
+        "stock": {
+          "cpu_s": 82.007,
+          "wall_s": 20.754655491999983
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 11.995,
+          "wall_s": 4.428858676999994
+        },
+        "stock": {
+          "cpu_s": 82.399,
+          "wall_s": 17.184254119000002
+        }
+      },
+      {
+        "frontier": {
+          "cpu_s": 12.270999999999999,
+          "wall_s": 4.712684087999946
+        },
+        "stock": {
+          "cpu_s": 85.153,
+          "wall_s": 18.67122864199996
+        }
+      }
+    ],
+    "yaml": "b63a6bc59d1ed7e2a973b520d1dfeb99dc568db9eca08e23afcf0d42bcbba259"
+  }
+}
