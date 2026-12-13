@@ -7,8 +7,8 @@ DUMP = r'''
     // Quality-only observation: the same labels used by the real CLI.
     cv::Mat overlap = cv::Mat::zeros(segmentation.size(), CV_32S);
     for (const auto &z : zones) {
-        CV_Assert(z.mask.size() == segmentation.size());
-        cv::add(overlap, cv::Scalar(1), overlap, z.mask);
+        auto roi = overlap(z.bounds());
+        cv::add(roi, cv::Scalar(1), roi, z.mask);
     }
     double maxLabel;
     cv::minMaxLoc(segmentation, nullptr, &maxLabel);

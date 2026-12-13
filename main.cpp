@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <optional>
 #include <opencv2/opencv.hpp>
-#include <opencv2/ximgproc.hpp>
 #include "yaml-cpp/yaml.h"
 
 #include "mapgraph/zonegraph.hpp"
@@ -208,7 +207,7 @@ int main(int argc, char** argv)
     // Создание матрицы зон
     cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);
     for (const auto &z : zones) {
-        segmentation.setTo(z.label, z.mask);
+        segmentation(z.bounds()).setTo(z.label, z.mask);
     }
 
     // Генерация графа связности зон

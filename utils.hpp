@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <iostream>
 #include <opencv2/opencv.hpp>
 
 /** Basic parameters describing the map. */

@@ -1,7 +1,7 @@
 name: Segmentation quality
 on:
   push:
-    branches: ['test/segmentation-quality-ci', 'fix/segmentation-geometry-quality']
+    branches: ['test/segmentation-quality-ci', 'fix/segmentation-geometry-quality', 'fix/scalable-zone-portals']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -45,8 +45,9 @@ jobs:
           "$RUNNER_TEMP/test_portal_clearance"
       - name: Build untouched CLI
         run: |
-          cmake -S . -B "$RUNNER_TEMP/vanilla" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B "$RUNNER_TEMP/vanilla" -DMAPANNOTATOR_TEST_ROI=ON -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/vanilla" -j2
+          ctest --test-dir "$RUNNER_TEMP/vanilla" --output-on-failure
       - name: Build quality-instrumented temporary checkout
         id: build_instrumented
         run: |

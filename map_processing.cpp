@@ -10,7 +10,6 @@
 #include <limits>
 #include <map>
 #include <set>
-#include <opencv2/ximgproc.hpp>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -294,8 +293,7 @@ cv::Mat renderZonesOverlay(const std::vector<ZoneMask> &zones,
   cv::Mat tinted = roiView.clone();
 
   for (const auto &zone : zones) {
-    CV_Assert(zone.mask.size() == roi.size());
-    tinted.setTo(labelColor(zone.label), zone.mask);
+    tinted(zone.bounds()).setTo(labelColor(zone.label), zone.mask);
   }
 
   alpha = std::clamp(alpha, 0.0, 1.0);
@@ -344,12 +342,14 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
 
 void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
                 cv::Mat1i zonesMat, const MapInfo &mapParams,
-                std::unordered_map<int, cv::Point> centroids, const PortalClearance *clearance) {
+                std::unordered_map<int, cv::Point> centroids, const PortalClearance *clearance,
+                std::vector<ZonePortal> *portals) {
+  if (portals) portals->clear();
   CV_Assert(mapParams.resolution > 0 && zonesMat.type() == CV_32S);
   const double res = mapParams.resolution;
   // Construct all nodes before connecting any edges.
   for (const auto &zone : zones) {
-    cv::Mat1b mask = (zonesMat == zone.label);
+    const auto &mask = zone.mask;
     const int areaPx = cv::countNonZero(mask);
     if (!areaPx) continue;
     std::vector<std::vector<cv::Point>> pixelContours;
@@ -357,7 +357,7 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
     std::vector<std::vector<cv::Point2d>> contours;
     for (const auto &ring : pixelContours) {
       auto &world = contours.emplace_back();
-      for (const auto &p : ring) world.push_back(pixelToWorld(p, mapParams));
+      for (const auto &p : ring) world.push_back(pixelToWorld(p + zone.offset, mapParams));
     }
     const cv::Rect box = cv::boundingRect(mask);
     // Physical aspect ratio measured in the aligned raster, not world AABB.
@@ -375,7 +375,7 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
       }
     auto it = centroids.find(zone.label);
     cv::Point c;
-    if (it != centroids.end() && box.contains(it->second) && mask(it->second)) c=it->second;
+    if (it != centroids.end() && box.contains(it->second-zone.offset) && mask(it->second-zone.offset)) c=it->second-zone.offset;
     else {
       cv::Mat padded, distance;
       cv::copyMakeBorder(mask, padded, 1,1,1,1,cv::BORDER_CONSTANT,0);
@@ -384,7 +384,7 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
       c -= cv::Point(1,1);
     }
     graphOut.addNode(zone.label, ZoneType{}, areaPx * res * res,
-                     perimeterPx * res, pixelToWorld(c,mapParams), std::move(contours),bbox);
+                     perimeterPx * res, pixelToWorld(c+zone.offset,mapParams), std::move(contours),bbox);
   }
 
   // Each shared cell face is a unit segment on the grid vertex lattice.
@@ -416,9 +416,11 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
       if (!seen.insert(start).second) continue;
       std::deque<int64_t> queue{start};
       int64_t minX=start%stride,maxX=minX,minY=start/stride,maxY=minY;
+      int64_t first = start;
       bool passesClearance = !clearance;
       while (!queue.empty()) {
         auto v=queue.front(); queue.pop_front();
+        if (links.at(v).size()==1) first=v;
         minX=std::min(minX,v%stride); maxX=std::max(maxX,v%stride);
         minY=std::min(minY,v/stride); maxY=std::max(maxY,v/stride);
         for (auto nb : links.at(v)) {
@@ -430,6 +432,29 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
       if (!passesClearance) continue;
       double width=res*std::hypot(double(maxX-minX),double(maxY-minY));
       graphOut.connectZones(pair.first,pair.second,width);
+      if (!portals) continue;
+      // Walk real boundary edges. Retrace branches instead of drawing
+      // shortcuts through unrelated cells at a junction.
+      ZonePortal portal{pair.first, pair.second, width, {}};
+      std::vector<int64_t> stack{first};
+      std::set<Face> visited;
+      size_t lastNew = 1;
+      while (!stack.empty()) {
+        auto v = stack.back();
+        portal.chain.push_back(pixelToWorld(
+            cv::Point2d(v%stride-.5, v/stride-.5), mapParams));
+        bool advanced = false;
+        for (auto nb : links.at(v)) {
+          if (!visited.insert(std::minmax(v,nb)).second) continue;
+          lastNew = portal.chain.size()+1;
+          stack.push_back(nb);
+          advanced = true;
+          break;
+        }
+        if (!advanced) stack.pop_back();
+      }
+      portal.chain.resize(lastNew); // omit the final walk back
+      portals->push_back(std::move(portal));
     }
   }
 
@@ -468,6 +493,7 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
 
   annotateGraph(graphOut, locateRules());
 
+  if (isHeadlessMode()) return;
   /* ---------- DOT‑файл ----------------------------------------------- */
   std::ofstream dot("graph.dot");
   writeDot(graphOut, dot);
@@ -503,137 +529,6 @@ static cv::Mat1b buildFloodMask(const cv::Mat1b &freeMap, const cv::Point &seed,
 }
 
 //--------------------------------------------------------------------------
-//  mergeLonelyFreeAreas()
-//--------------------------------------------------------------------------
-static int mergeLonelyFreeAreas(cv::Mat1b &occ, const cv::Mat1b &background,
-                                std::vector<ZoneMask> &allZones) {
-  CV_Assert(occ.size() == background.size() && occ.type() == CV_8UC1 &&
-            background.type() == CV_8UC1);
-
-  cv::Mat1i labelMap = cv::Mat1i::zeros(occ.size());
-  std::unordered_map<int, std::size_t> label2idx;
-
-  for (std::size_t i = 0; i < allZones.size(); ++i) {
-    const auto &z = allZones[i];
-    CV_Assert(z.mask.size() == occ.size() && z.mask.type() == CV_8UC1);
-    labelMap.setTo(z.label, z.mask);
-    label2idx[z.label] = i;
-  }
-
-  cv::Mat1b freeMask;
-  cv::bitwise_and(occ == 0, background, freeMask);
-
-  cv::Mat1i compLabels;
-  int nComp = cv::connectedComponents(freeMask, compLabels, 8, CV_32S);
-
-  const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, {3, 3});
-  int mergedCount = 0;
-
-  for (int id = 1; id < nComp; ++id) {
-    cv::Mat1b regionMask = (compLabels == id);
-
-    cv::Mat1b dilated;
-    cv::dilate(regionMask, dilated, kernel, {-1, -1}, 1);
-
-    std::vector<cv::Point> pts;
-    cv::findNonZero(dilated, pts);
-
-    std::unordered_set<int> adjLabels;
-    for (const auto &p : pts) {
-      int lbl = labelMap.at<int>(p);
-      if (lbl > 0)
-        adjLabels.insert(lbl);
-    }
-
-    if (adjLabels.size() == 1) {
-      int lbl = *adjLabels.begin();
-      auto it = label2idx.find(lbl);
-      if (it == label2idx.end())
-        continue;
-
-      ZoneMask &z = allZones[it->second];
-
-      z.mask.setTo(255, regionMask);
-      occ.setTo(255, regionMask);
-
-      ++mergedCount;
-    }
-  }
-  return mergedCount;
-}
-
-//--------------------------------------------------------------------------
-//  eraseWallsFromZones()
-//--------------------------------------------------------------------------
-static void eraseWallsFromZones(const cv::Mat1b &background,
-                                std::vector<ZoneMask> &allZones) {
-  CV_Assert(!background.empty() && background.type() == CV_8UC1);
-
-  for (auto &z : allZones) {
-    CV_Assert(z.mask.size() == background.size() && z.mask.type() == CV_8UC1);
-
-    cv::bitwise_and(z.mask, background, z.mask);
-    cv::threshold(z.mask, z.mask, 0, 255, cv::THRESH_BINARY);
-  }
-}
-
-//--------------------------------------------------------------------------
-//  keepCentroidComponent()
-//--------------------------------------------------------------------------
-static void
-keepCentroidComponent(const std::unordered_map<int, cv::Point> &centroids,
-                      std::vector<ZoneMask> &allZones,
-                      cv::Mat1b *occ = nullptr) {
-  if (occ) {
-    CV_Assert(!occ->empty() && occ->type() == CV_8UC1);
-  }
-
-  for (auto &z : allZones) {
-    auto it = centroids.find(z.label);
-    if (it == centroids.end()) {
-      // std::cerr << "[keepCentroidComponent] no centroid for label " << z.label
-                // << '\n';
-      continue;
-    }
-
-    const cv::Point &c = it->second;
-    cv::Mat1b &m = z.mask;
-
-    CV_Assert(!m.empty() && m.type() == CV_8UC1);
-
-    if (c.x < 0 || c.x >= m.cols || c.y < 0 || c.y >= m.rows) {
-      // std::cerr << "[keepCentroidComponent] centroid outside image for label "
-                // << z.label << '\n';
-      continue;
-    }
-
-    cv::threshold(m, m, 0, 255, cv::THRESH_BINARY);
-
-    if (m.at<uchar>(c) == 0) {
-      // std::cerr << "[keepCentroidComponent] centroid not inside mask for label "
-                // << z.label << '\n';
-      continue;
-    }
-
-    cv::Mat1i labels;
-    cv::connectedComponents(m, labels, 8, CV_32S);
-
-    int compLbl = labels.at<int>(c);
-
-    cv::Mat1b newMask;
-    cv::compare(labels, compLbl, newMask, cv::CMP_EQ);
-
-    if (occ) {
-      cv::Mat1b removed;
-      cv::bitwise_and(m, ~newMask, removed);
-      occ->setTo(0, removed);
-    }
-
-    m = newMask;
-  }
-}
-
-//--------------------------------------------------------------------------
 //  attachPixelsToNearestZone()
 //--------------------------------------------------------------------------
 static std::size_t attachPixelsToNearestZone(cv::Mat1b &occupancy,
@@ -655,11 +550,12 @@ static std::size_t attachPixelsToNearestZone(cv::Mat1b &occupancy,
   // Seed the BFS with all zone pixels.
   for (int zi = 0; zi < Z; ++zi) {
     auto &z = allZones[zi];
-    CV_Assert(z.mask.size() == occupancy.size() && z.mask.type() == CV_8UC1);
+    CV_Assert(z.mask.type() == CV_8UC1);
 
     tmpPts.clear();
     cv::findNonZero(z.mask, tmpPts);
-    for (const auto &p : tmpPts) {
+    for (auto p : tmpPts) {
+      p += z.offset;
       ownerMap(p) = zi;
       queue.push_back(p);
     }
@@ -668,6 +564,8 @@ static std::size_t attachPixelsToNearestZone(cv::Mat1b &occupancy,
   const std::array<cv::Point, 4> neighbors = {
       cv::Point{1, 0}, cv::Point{-1, 0}, cv::Point{0, 1}, cv::Point{0, -1}};
 
+  std::vector<cv::Rect> bounds;
+  for (const auto &zone : allZones) bounds.push_back(zone.bounds());
   std::size_t attached = 0;
 
   while (!queue.empty()) {
@@ -691,12 +589,18 @@ static std::size_t attachPixelsToNearestZone(cv::Mat1b &occupancy,
 
       ownerMap(ny, nx) = ownerIdx;
       occupancy(ny, nx) = 255;
-      allZones[ownerIdx].mask(ny, nx) = 255;
+      bounds[ownerIdx] |= cv::Rect(nx,ny,1,1);
       queue.push_back({nx, ny});
       ++attached;
     }
   }
 
+  // Reconstruct each local mask once after multi-source geodesic growth.
+  if (attached) for (int i=0; i<Z; ++i) {
+    auto &zone = allZones[i];
+    zone.offset = bounds[i].tl();
+    cv::compare(ownerMap(bounds[i]), i, zone.mask, cv::CMP_EQ);
+  }
   return attached;
 }
 
@@ -715,13 +619,13 @@ static cv::Point interiorPoint(const cv::Mat1b &mask) {
   return c-cv::Point(1,1);
 }
 
-static LabelsInfo buildLabelsFromZones(const std::vector<ZoneMask> &zones) {
+static LabelsInfo buildLabelsFromZones(const std::vector<ZoneMask> &zones, cv::Size size) {
   LabelsInfo info{};
   info.numLabels=static_cast<int>(zones.size())+1;
   if (zones.empty()) return info;
-  info.centroidLabels=cv::Mat1i::zeros(zones.front().mask.size());
+  info.centroidLabels=cv::Mat1i::zeros(size);
   for (const auto &z : zones) {
-    auto c=interiorPoint(z.mask);
+    auto c=interiorPoint(z.mask)+z.offset;
     info.centroids[z.label]=c;
     info.centroidLabels(c)=z.label;
   }
@@ -754,7 +658,7 @@ static void reassignSingletonFragments(const cv::Mat1b &free255,
       withheld.push_back(std::move(zones[i]));
       ++next;
     } else {
-      occupancy.setTo(255, zones[i].mask);
+      occupancy(zones[i].bounds()).setTo(255, zones[i].mask);
       established.push_back(std::move(zones[i]));
     }
   }
@@ -762,7 +666,7 @@ static void reassignSingletonFragments(const cv::Mat1b &free255,
   for (auto &zone : withheld) {
     std::vector<cv::Point> points;
     cv::findNonZero(zone.mask, points);
-    if (!occupancy(points.front())) established.push_back(std::move(zone));
+    if (!occupancy(points.front()+zone.offset)) established.push_back(std::move(zone));
   }
   std::sort(established.begin(), established.end(),
             [](const auto &a, const auto &b) { return a.label < b.label; });
@@ -779,20 +683,20 @@ static void finalizeZones(const cv::Mat1b &free255, const LabelsInfo &labels,
   // Protect every surviving seed from another dilated mask.
   for (auto &z : zones) {
     nextId=std::max(nextId,z.label+1);
-    cv::bitwise_and(z.mask,~occ,z.mask);
+    cv::bitwise_and(z.mask,~occ(z.bounds()),z.mask);
     for (const auto &kv : labels.centroids) {
-      const auto c=kv.second;
+      const auto c=kv.second-z.offset;
       if (kv.first!=z.label && c.x>=0 && c.y>=0 && c.x<z.mask.cols && c.y<z.mask.rows)
         z.mask(c)=0;
     }
     cv::Mat1i comp,stats;
     cv::Mat means;
-    int n=cv::connectedComponentsWithStats(z.mask,comp,stats,means,4,CV_32S);
+    int n=cv::connectedComponentsWithStats(z.mask,comp,stats,means,4,CV_32S,cv::CCL_WU);
     if (n<=1) { z.mask.setTo(0); continue; }
     int chosen=0;
     auto it=labels.centroids.find(z.label);
     if (it!=labels.centroids.end()) {
-      auto c=it->second;
+      auto c=it->second-z.offset;
       if (c.x>=0 && c.y>=0 && c.x<comp.cols && c.y<comp.rows) chosen=comp(c);
     }
     if (!chosen) {
@@ -800,7 +704,7 @@ static void finalizeZones(const cv::Mat1b &free255, const LabelsInfo &labels,
       for(int i=2;i<n;++i) if(stats(i,cv::CC_STAT_AREA)>stats(chosen,cv::CC_STAT_AREA)) chosen=i;
     }
     cv::compare(comp,chosen,z.mask,cv::CMP_EQ);
-    occ.setTo(255,z.mask);
+    occ(z.bounds()).setTo(255,z.mask);
   }
   zones.erase(std::remove_if(zones.begin(),zones.end(),[](const auto &z){return !cv::countNonZero(z.mask);}),zones.end());
   // Restore unrepresented valid seeds before geodesic growth.
@@ -809,7 +713,7 @@ static void finalizeZones(const cv::Mat1b &free255, const LabelsInfo &labels,
   for (const auto &z : zones) represented.insert(z.label);
   for (const auto &[id,c] : ordered) {
     if (represented.count(id) || c.x<0 || c.y<0 || c.x>=occ.cols || c.y>=occ.rows || occ(c)) continue;
-    ZoneMask z; z.label=id; z.mask=cv::Mat1b::zeros(occ.size()); z.mask(c)=255;
+    ZoneMask z; z.label=id; z.offset=c; z.mask=cv::Mat1b(1,1,uchar(255));
     occ(c)=255; zones.push_back(std::move(z));
   }
   std::sort(zones.begin(),zones.end(),[](const auto &a,const auto &b){return a.label<b.label;});
@@ -817,10 +721,14 @@ static void finalizeZones(const cv::Mat1b &free255, const LabelsInfo &labels,
   // Disconnected components with no seed must not be silently lost.
   // When a clearance is requested, exclude components with no valid seed.
   cv::Mat1i components;
-  int n=cv::connectedComponents(occ==0,components,4,CV_32S);
+  cv::Mat1i stats; cv::Mat means;
+  int n=cv::connectedComponentsWithStats(occ==0,components,stats,means,4,CV_32S,cv::CCL_WU);
   for (int id=1;id<n;++id) {
     ZoneMask z; z.label=nextId++;
-    cv::compare(components,id,z.mask,cv::CMP_EQ);
+    const int *row=stats.ptr<int>(id);
+    cv::Rect box(row[0],row[1],row[2],row[3]);
+    z.offset=box.tl();
+    cv::compare(components(box),id,z.mask,cv::CMP_EQ);
     if (clearancePx>0) {
       cv::Mat padded,dist;
       cv::copyMakeBorder(z.mask,padded,1,1,1,1,cv::BORDER_CONSTANT,0);
@@ -890,6 +798,13 @@ segmentByGaussianThreshold(const cv::Mat1b &inputBinary, LabelsInfo &labels,
         LabelMapping::extractIsolatedZones(bin, todo, /*invertFree=*/true);
 
     for (auto &z : zones) {
+      const int pad = iter+1;
+      const auto old = z.bounds();
+      const auto box = cv::Rect(old.x-pad, old.y-pad, old.width+2*pad, old.height+2*pad)
+                       & cv::Rect({},src255.size());
+      cv::copyMakeBorder(z.mask,z.mask,old.y-box.y,box.br().y-old.br().y,
+                         old.x-box.x,box.br().x-old.br().x,cv::BORDER_CONSTANT,0);
+      z.offset=box.tl();
       cv::dilate(z.mask, z.mask, kernel, cv::Point(-1, -1), iter + 1);
       allZones.push_back(std::move(z));
       todo.erase(z.label);
@@ -929,6 +844,10 @@ segmentByGaussianThreshold(const cv::Mat1b &inputBinary, LabelsInfo &labels,
 
               checkMatCompatibility(occ, z.mask);
               occ.setTo(255, z.mask);
+              const auto box = cv::boundingRect(z.mask);
+              if (box.empty()) continue;
+              z.offset = box.tl();
+              z.mask = z.mask(box).clone();
 
               allZones.push_back(std::move(z));
 
@@ -939,6 +858,6 @@ segmentByGaussianThreshold(const cv::Mat1b &inputBinary, LabelsInfo &labels,
   }
   finalizeZones(src255,labels,allZones,params.seedClearancePx);
   reassignSingletonFragments(src255, allZones);
-  labels = buildLabelsFromZones(allZones);
+  labels = buildLabelsFromZones(allZones,src255.size());
   return allZones;
 }

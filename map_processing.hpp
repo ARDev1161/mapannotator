@@ -18,6 +18,13 @@
  */
 cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap);
 
+// One contiguous interface between two zones, in map coordinates.
+struct ZonePortal {
+    int a, b;
+    double width_m;
+    std::vector<cv::Point2d> chain;
+};
+
 /**
  * @brief Tunables for the Gaussian threshold segmentation pipeline.
  */
@@ -63,7 +70,7 @@ void buildGraph(mapping::ZoneGraph &graphOut,
 void buildGraph(mapping::ZoneGraph &graphOut,
                 std::vector<ZoneMask> zones, cv::Mat1i zonesMat,
                 const MapInfo &mapParams, std::unordered_map<int, cv::Point> centroids,
-                const PortalClearance *clearance);
+                const PortalClearance *clearance, std::vector<ZonePortal> *portals = nullptr);
 
 /**
  * @brief Tint zones over the cropped base image for visualization.

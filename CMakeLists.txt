@@ -79,3 +79,16 @@ install(TARGETS ${PROJECT_NAME}_cli
 
 install(DIRECTORY config
         DESTINATION share/${PROJECT_NAME})
+
+option(MAPANNOTATOR_TEST_ROI "Build large-grid and portal geometry regression" OFF)
+if(MAPANNOTATOR_TEST_ROI)
+    enable_testing()
+    add_executable(test_roi quality/test_roi.cpp map_processing.cpp
+        ${ZONEGRAPH_SRC} ${PREPARING_SRC} ${SEGMENTATION_SRC} ${PDDL_SRC})
+    target_include_directories(test_roi PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_roi PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME roi_and_portal_geometry COMMAND test_roi)
+    set_tests_properties(roi_and_portal_geometry PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        ENVIRONMENT "MAPANNOTATOR_HEADLESS=1")
+endif()

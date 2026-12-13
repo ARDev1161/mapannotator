@@ -245,7 +245,8 @@ std::vector<ZoneMask> LabelMapping::extractIsolatedZones(
 
     /* ─ 2. Размечаем компоненты свободного пространства ───────────────────── */
     cv::Mat1i comp; // CV_32S
-    int nComp = cv::connectedComponents(walkMask, comp, 4, CV_32S);
+    cv::Mat1i stats; cv::Mat means;
+    cv::connectedComponentsWithStats(walkMask, comp, stats, means, 4, CV_32S, cv::CCL_WU);
 
     /* ─ 3. Считаем, сколько центроидов в каждой компоненте ────────────────── */
     std::unordered_map<int, std::vector<int>> bindings; // compID → labels
@@ -266,9 +267,11 @@ std::vector<ZoneMask> LabelMapping::extractIsolatedZones(
         {
             // Создаём бинарную маску: 255 там, где comp == compId
             cv::Mat1b mask;
-            cv::compare(comp, compId, mask, cv::CMP_EQ); // результат 8-бит, 0 / 255
+            const int *row = stats.ptr<int>(compId);
+            cv::Rect box(row[0], row[1], row[2], row[3]);
+            cv::compare(comp(box), compId, mask, cv::CMP_EQ); // результат 8-бит, 0 / 255
 
-            zones.push_back({labels.front(), std::move(mask)});
+            zones.push_back({labels.front(), std::move(mask), box.tl()});
         }
     }
 
@@ -285,10 +288,10 @@ cv::Mat1b LabelMapping::buildOccupancyMask(const cv::Mat1b &background,
 
     /* 2. Каждую зону превращаем в занятое пространство */
     for (const auto &z : allZones) {
-        CV_Assert(z.mask.size() == background.size() && z.mask.type() == CV_8UC1);
+        CV_Assert(z.mask.type() == CV_8UC1);
 
         // Белые пиксели (255) из z.mask копируем в occ
-        occ.setTo(255, z.mask);
+        occ(z.bounds()).setTo(255, z.mask);
     }
 
     return occ;
