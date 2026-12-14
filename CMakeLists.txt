@@ -7,7 +7,10 @@ option(MAPANNOTATOR_BUILD_ROS2 "Build ROS 2 node ${PROJECT_NAME}_ros2" ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(OpenCV REQUIRED)
+# Only the modules the code calls: ${OpenCV_LIBS} without components links every
+# installed module (dnn, gapi, calib3d, wechat_qrcode, ...), which the robot then
+# has to map and relocate at start for nothing.
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs highgui ximgproc)
 find_package(YAML-CPP REQUIRED)
 
 if(MAPANNOTATOR_BUILD_ROS2)
