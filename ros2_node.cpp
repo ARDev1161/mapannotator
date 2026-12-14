@@ -239,8 +239,20 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     cv::Mat1b binaryDilated = erodeBinary(rank, cfg.dilateConfig.kernelSize,
                                           cfg.dilateConfig.iterations);
 
-    LabelsInfo labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
-    auto zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
+    LabelsInfo labels;
+    std::vector<ZoneMask> zones;
+    if (seg_params.method == SegmentationParams::Method::Clearance) {
+        SegmentationParams p = seg_params;
+        p.resolution = mapInfo.resolution;
+        // The undilated map: the 1-pixel erosion above (kept for the gaussian
+        // method) shifts clearance ratios enough to split the lab hall into 4.
+        cv::Mat1b freeMap;
+        rank.convertTo(freeMap, CV_8U);
+        zones = segmentByNormalizedClearance(freeMap, labels, p);
+    } else {
+        labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
+        zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
+    }
 
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
     for (const auto &z : zones)
@@ -284,18 +296,36 @@ public:
         segmentation_topic_ = this->declare_parameter("segmentation_topic", std::string("/mapannotator/segmentation"));
         rc_agent_topic_ = this->declare_parameter("rc_agent_topic", std::string("/mapannotator/rc_agent_zones"));
 
+        // Same defaults as the CLI (config.hpp): with 0 m2 every speck of SLAM
+        // noise stays an obstacle inside the rooms and splits them.
         config_.denoiseConfig.rankBinaryThreshold =
-            this->declare_parameter("denoise.rank_binary_threshold", 0.2);
+            this->declare_parameter("denoise.rank_binary_threshold",
+                                    config_.denoiseConfig.rankBinaryThreshold);
         config_.denoiseConfig.compOutMinAreaM2 =
-            this->declare_parameter("denoise.comp_out_min_area_m2", 0.0);
+            this->declare_parameter("denoise.comp_out_min_area_m2",
+                                    config_.denoiseConfig.compOutMinAreaM2);
         config_.denoiseConfig.compInMinAreaM2 =
-            this->declare_parameter("denoise.comp_in_min_area_m2", 0.0);
+            this->declare_parameter("denoise.comp_in_min_area_m2",
+                                    config_.denoiseConfig.compInMinAreaM2);
         config_.dilateConfig.kernelSize =
             this->declare_parameter("dilate.kernel_size", 3);
         config_.dilateConfig.iterations =
             this->declare_parameter("dilate.iterations", 1);
+        // Off by default: the clearance segmentation is rotation invariant, and
+        // with alignment on the zones come out rotated/shifted in the world frame.
         config_.alignmentConfig.enable =
-            this->declare_parameter("alignment.enable", true);
+            this->declare_parameter("alignment.enable", false);
+
+        seg_params_.method = parseSegmentationMethod(
+            this->declare_parameter("segmentation.method", std::string("clearance")));
+        seg_params_.clearanceCutRatio =
+            this->declare_parameter("segmentation.clearance_cut_ratio", 0.6);
+        seg_params_.clearanceWindowM =
+            this->declare_parameter("segmentation.clearance_window_m", 1.5);
+        seg_params_.minCoreAreaM2 =
+            this->declare_parameter("segmentation.min_core_area_m2", 0.4);
+        seg_params_.minZoneAreaM2 =
+            this->declare_parameter("segmentation.min_zone_area_m2", 1.0);
 
         seg_params_.maxIter = this->declare_parameter("segmentation.max_iter", 50);
         seg_params_.sigmaStep = this->declare_parameter("segmentation.sigma_step", 0.5);
