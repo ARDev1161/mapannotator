@@ -39,6 +39,12 @@ struct SegmentationParams
     double clearanceWindowM = 1.5;   ///< radius (through free space) of that local maximum
     double minCoreAreaM2 = 0.4;      ///< smaller cores are ignored
     double minZoneAreaM2 = 1.0;      ///< smaller zones are merged into a neighbour
+    // Second pass: a big zone is segmented again inside itself with a larger
+    // window, so a hall splits at its own narrowings (relative to the hall, not
+    // to the corridors already cut off). 0 disables it.
+    double splitMinAreaM2 = 30.0;    ///< only zones at least this big are split again
+    double splitWindowM = 3.5;       ///< window radius for the second pass
+    double splitMinPartM2 = 10.0;    ///< a split is kept only if every part is this big
 };
 
 /// Parses "clearance" / "gaussian" (anything else: clearance).

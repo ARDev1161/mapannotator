@@ -326,6 +326,12 @@ public:
             this->declare_parameter("segmentation.min_core_area_m2", 0.4);
         seg_params_.minZoneAreaM2 =
             this->declare_parameter("segmentation.min_zone_area_m2", 1.0);
+        seg_params_.splitMinAreaM2 =
+            this->declare_parameter("segmentation.split_min_area_m2", 30.0);
+        seg_params_.splitWindowM =
+            this->declare_parameter("segmentation.split_window_m", 3.5);
+        seg_params_.splitMinPartM2 =
+            this->declare_parameter("segmentation.split_min_part_m2", 10.0);
 
         seg_params_.maxIter = this->declare_parameter("segmentation.max_iter", 50);
         seg_params_.sigmaStep = this->declare_parameter("segmentation.sigma_step", 0.5);
