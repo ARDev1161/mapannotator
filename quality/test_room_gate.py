@@ -36,3 +36,42 @@ class RoomGateTest(unittest.TestCase):
         self.assertTrue(reference_hold(row))
         self.assertFalse(reference_hold({"case": "lab_ipa", "reference_source": "other.png"}))
         self.assertFalse(reference_hold({"case": "lab_ipa"}))
+
+    def test_held_annotation_has_preview_without_case_level_room_scores(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import cv2
+        import numpy as np
+        from evaluate import run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp)
+            raw = np.full((30, 60), 255, dtype=np.uint8)
+            fragments = np.zeros_like(raw, dtype=np.uint16)
+            fragments[::2, ::2] = np.arange(1, 451).reshape(15, 30)
+            cv2.imwrite(str(case/"input.pgm"), raw)
+            cv2.imwrite(str(case/"truth.png"), fragments)
+            (case/"meta.json").write_text(json.dumps({
+                "source": "https://example.invalid/ipa",
+                "reference": "ipa/lab_ipa_gt_segmentation.png",
+                "resolution": .05,
+            }))
+
+            def run_cli(*args, cwd, **kwargs):
+                cv2.imwrite(str(cwd/"prediction.png"), np.ones_like(fragments))
+                return SimpleNamespace(returncode=0)
+
+            out = case/"out"
+            with patch("evaluate.subprocess.run", side_effect=run_cli), patch("evaluate.score") as score:
+                result = run(case/"mapannotator", case, out, 1, 2)
+            score.assert_not_called()
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["reference_status"], "held_unreliable")
+            self.assertTrue(result["exact_label_determinism"])
+            self.assertFalse({"truth_zones", "miou", "missed_rooms"} & result.keys())
+            self.assertEqual(result, json.loads((out/"metrics.json").read_text()))
+            self.assertEqual(cv2.imread(str(out/"comparison.png")).shape[1], 3 * raw.shape[1])

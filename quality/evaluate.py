@@ -105,14 +105,17 @@ def colorize(raw,labels):
     return rgb
 
 def panels(out,raw,truth,pred,match):
-    mapped=np.zeros_like(pred)
-    for p,t in match.items(): mapped[pred==p]=t
-    error=cv2.cvtColor(raw,cv2.COLOR_GRAY2BGR)
-    error[(truth>0)&(mapped!=truth)]=(30,30,240)
-    error[(truth==0)&(pred>0)]=(230,70,200)
-    parts=[cv2.cvtColor(raw,cv2.COLOR_GRAY2BGR),colorize(raw,truth),
-           colorize(raw,pred),error]
-    for part,label in zip(parts,["Input","Reference","Prediction","Errors: red / magenta"]):
+    parts=[cv2.cvtColor(raw,cv2.COLOR_GRAY2BGR),colorize(raw,truth),colorize(raw,pred)]
+    labels=["Input","Reference" if match is not None else "Raw segments (not scored)","Prediction"]
+    if match is not None:
+        mapped=np.zeros_like(pred)
+        for p,t in match.items(): mapped[pred==p]=t
+        error=cv2.cvtColor(raw,cv2.COLOR_GRAY2BGR)
+        error[(truth>0)&(mapped!=truth)]=(30,30,240)
+        error[(truth==0)&(pred>0)]=(230,70,200)
+        parts.append(error)
+        labels.append("Errors: red / magenta")
+    for part,label in zip(parts,labels):
         cv2.rectangle(part,(0,0),(part.shape[1],22),(30,30,30),-1)
         cv2.putText(part,label,(5,16),cv2.FONT_HERSHEY_SIMPLEX,.45,(255,255,255),1)
     cv2.imwrite(str(out/"comparison.png"),np.concatenate(parts,axis=1))
@@ -144,23 +147,27 @@ def run(binary,case,out,timeout,repeat):
             predictions.append(pred)
             graphs.append(wd/"quality_graph.tsv")
         pred=predictions[0]
-        metrics,match=score(raw,truth,pred,external,max(1,round(.1/meta["resolution"])))
-        metrics.update(graph_score(graphs[0],truth,match,external))
         deterministic=all(np.array_equal(pred,p) for p in predictions)
         result={"status":"ok","reference_source":meta.get("reference"),
                 "runtime_sec":round(float(np.median(times)),3),
-                "exact_label_determinism":deterministic,**metrics}
-        panels(out,raw,truth,pred,match)
-        result["warnings"]=[]
-        if result["miou"]<.85: result["warnings"].append("low mean IoU")
-        if result["min_room_iou"]<.75: result["warnings"].append("individual room IoU below 0.75")
-        if result["missed_rooms"]: result["warnings"].append("missed rooms")
-        if result["pred_zones"]!=result["truth_zones"]: result["warnings"].append("zone count mismatch")
-        if result["split_excess"] or result["merge_excess"]: result["warnings"].append("split/merge error")
-        if not external and result["graph_f1"]<.95: result["warnings"].append("graph mismatch")
-        if result["coverage"]<.95: result["warnings"].append("low coverage")
-        if result["obstacle_leakage"]>.01: result["warnings"].append("obstacle leakage")
-        if result["overlap_pixels"]: result["warnings"].append("overlapping masks")
+                "exact_label_determinism":deterministic,"warnings":[]}
+        if reference_hold(result):
+            result["reference_status"]="held_unreliable"
+            panels(out,raw,truth,pred,None)
+        else:
+            metrics,match=score(raw,truth,pred,external,max(1,round(.1/meta["resolution"])))
+            metrics.update(graph_score(graphs[0],truth,match,external))
+            result.update(metrics)
+            panels(out,raw,truth,pred,match)
+            if result["miou"]<.85: result["warnings"].append("low mean IoU")
+            if result["min_room_iou"]<.75: result["warnings"].append("individual room IoU below 0.75")
+            if result["missed_rooms"]: result["warnings"].append("missed rooms")
+            if result["pred_zones"]!=result["truth_zones"]: result["warnings"].append("zone count mismatch")
+            if result["split_excess"] or result["merge_excess"]: result["warnings"].append("split/merge error")
+            if not external and result["graph_f1"]<.95: result["warnings"].append("graph mismatch")
+            if result["coverage"]<.95: result["warnings"].append("low coverage")
+            if result["obstacle_leakage"]>.01: result["warnings"].append("obstacle leakage")
+            if result["overlap_pixels"]: result["warnings"].append("overlapping masks")
         if not deterministic: result["warnings"].append("label raster changed between runs")
     except Exception as e:
         result={"status":"error","error":str(e)}
@@ -218,15 +225,17 @@ def main():
         report(a.out,rows)
     if a.baseline:
         baseline=json.loads(a.baseline.read_text())["cases"]
+        held={row["case"] for row in rows if reference_hold(row)}
         comparisons=[]
         for row in rows:
             previous=baseline.get(row["case"])
-            if previous and row["status"]=="ok":
+            if previous and row["status"]=="ok" and row["case"] not in held:
                 comparisons.append({"case":row["case"],"before":previous,
                     "after":{k:row[k] for k in previous if k in row},
                     "delta_miou":row["miou"]-previous["miou"]})
-        if len(comparisons)!=len(baseline):
-            print("Baseline coverage mismatch",len(comparisons),len(baseline),flush=True)
+        expected=len(baseline.keys()-held)
+        if not expected or len(comparisons)!=expected:
+            print("Baseline coverage mismatch",len(comparisons),expected,flush=True)
             return 1
         result={"cases":comparisons,
                 "mean_before":float(np.mean([r["before"]["miou"] for r in comparisons])),

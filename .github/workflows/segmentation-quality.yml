@@ -50,7 +50,8 @@ jobs:
             mkdir -p "$path"
             git archive "$sha" | tar -x -C "$path"
             mkdir -p "$path/quality"
-            cp quality/evaluate.py "$path/quality/"
+            cp quality/evaluate.py quality/room_gate.py "$path/quality/"
+            python3 "$path/quality/evaluate.py" --help >/dev/null
             python3 quality/instrument.py "$path/main.cpp" "$path/main.instrumented.cpp"
             mv "$path/main.instrumented.cpp" "$path/main.cpp"
             cmake -S "$path" -B "$RUNNER_TEMP/build-$side/bin" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
