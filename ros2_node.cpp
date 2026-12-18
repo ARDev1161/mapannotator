@@ -16,6 +16,7 @@
 #include "visualization.hpp"
 #include "unknown_preview.hpp"
 #include "map_geometry.hpp"
+#include "closed_room_seed.hpp"
 #include "config.hpp"
 #include "preparing/mappreprocessing.hpp"
 #include "segmentation/segmentation.hpp"
@@ -226,6 +227,16 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                           cfg.dilateConfig.iterations);
 
     LabelsInfo labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
+    if (labels.centroids.empty()) {
+        const auto center = closed_room_seed::candidate(raw8u, raw_unknown, binaryDilated, {crop.left, crop.top, rank.cols, rank.rows}, alignmentAngle, seg_params.seedClearancePx);
+        if (center) {
+            labels.numLabels = 2;
+            labels.centroids.emplace(1, *center);
+            labels.centroidLabels = cv::Mat1i::zeros(binaryDilated.size());
+            labels.centroidLabels(*center) = 1;
+        }
+    }
+
     auto zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
 
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);

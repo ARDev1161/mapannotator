@@ -21,6 +21,7 @@
 #include "visualization.hpp"
 #include "unknown_preview.hpp"
 #include "map_geometry.hpp"
+#include "closed_room_seed.hpp"
 
 using namespace mapping;
 
@@ -160,7 +161,18 @@ int main(int argc, char** argv)
     segParams.seedClearancePx = seedClearancePx;
 
     // Получение меток
+    const auto unknown = unknown_preview::pgmMask(raw8u);
     LabelsInfo labels = LabelMapping::computeLabels(rank, /*invert=*/false);
+    if (labels.centroids.empty()) {
+        const auto center = closed_room_seed::candidate(raw8u, unknown, rank, {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle, seedClearancePx);
+        if (center) {
+            labels.numLabels = 2;
+            labels.centroids.emplace(1, *center);
+            labels.centroidLabels = cv::Mat1i::zeros(rank.size());
+            labels.centroidLabels(*center) = 1;
+        }
+    }
+
 
     // Этап сегментации
     auto zones = segmentByGaussianThreshold(rank, labels, segParams);
@@ -178,7 +190,7 @@ int main(int argc, char** argv)
     // Отрисовка графа связности поверх кадрированного/выравненного изображения
     cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
     mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
-    unknown_preview::restore(vis, unknown_preview::pgmMask(raw8u), alignmentAngle,
+    unknown_preview::restore(vis, unknown, alignmentAngle,
                              {cropInfo.left, cropInfo.top, vis.cols, vis.rows});
 
     cv::imwrite("segmentation_overlay.png", vis);

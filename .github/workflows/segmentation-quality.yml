@@ -1,7 +1,7 @@
 name: Room segmentation quality
 on:
   push:
-    branches: [dev, fix/map-preview-unknown, fix/map-aligned-coordinates]
+    branches: [dev, fix/map-preview-unknown, fix/map-aligned-coordinates, fix/observed-single-room]
   pull_request:
     branches: [dev]
   workflow_dispatch:
@@ -125,5 +125,5 @@ jobs:
           apt-get install -y libopencv-dev libyaml-cpp-dev
           source /opt/ros/jazzy/setup.bash
           cmake -S . -B /tmp/mapannotator-ros -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/mapannotator-ros --target mapannotator_ros2 test_unknown_preview test_map_geometry -j2
+          cmake --build /tmp/mapannotator-ros --target mapannotator_ros2 test_unknown_preview test_map_geometry test_closed_room_seed -j2
           ctest --test-dir /tmp/mapannotator-ros --output-on-failure
