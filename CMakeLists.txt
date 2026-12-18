@@ -79,3 +79,11 @@ install(TARGETS ${PROJECT_NAME}_cli
 
 install(DIRECTORY config
         DESTINATION share/${PROJECT_NAME})
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_unknown_preview quality/test_unknown_preview.cpp)
+    target_include_directories(test_unknown_preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_unknown_preview PRIVATE ${OpenCV_LIBS})
+    add_test(NAME unknown_preview COMMAND test_unknown_preview)
+endif()

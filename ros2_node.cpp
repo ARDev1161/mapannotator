@@ -14,6 +14,7 @@
 #include <opencv2/opencv.hpp>
 #include "utils.hpp"
 #include "visualization.hpp"
+#include "unknown_preview.hpp"
 #include "config.hpp"
 #include "preparing/mappreprocessing.hpp"
 #include "segmentation/segmentation.hpp"
@@ -195,6 +196,7 @@ static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &z
 }
 
 static std::string generatePddlFromMap(const cv::Mat1b &raw,
+                                       const cv::Mat1b &raw_unknown,
                                        const SegmenterConfig &cfg,
                                        const SegmentationParams &seg_params,
                                        const std::string &start_zone,
@@ -253,6 +255,8 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
         cv::cvtColor(baseImage, baseImage, cv::COLOR_BGR2GRAY);
     cv::Mat vis = renderZonesOverlay(zones, baseImage, crop, 0.65);
     mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
+    unknown_preview::restore(vis, raw_unknown, alignmentAngle,
+                             {crop.left, crop.top, vis.cols, vis.rows});
     if (vis_out) {
         *vis_out = vis.clone();
     }
@@ -322,6 +326,7 @@ private:
     void mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
     {
         cv::Mat1b map(msg->info.height, msg->info.width);
+        cv::Mat1b unknown(map.size());
         for (size_t y = 0; y < msg->info.height; ++y)
         {
             for (size_t x = 0; x < msg->info.width; ++x)
@@ -329,6 +334,7 @@ private:
                 int8_t v = msg->data[y * msg->info.width + x];
                 uint8_t val = (v == 0) ? 255 : 0; // treat unknown as obstacle
                 map.at<uint8_t>(msg->info.height - 1 - y, x) = val;
+                unknown.at<uint8_t>(msg->info.height - 1 - y, x) = (v == -1) ? 255 : 0;
             }
         }
 
@@ -348,7 +354,7 @@ private:
 
         cv::Mat vis;
         std::vector<AgentZoneInfo> agent_zones;
-        std::string pddl = generatePddlFromMap(map, config_,
+        std::string pddl = generatePddlFromMap(map, unknown, config_,
                                               seg_params_,
                                               start_zone_, goal_zone_, &vis,
                                               &agent_zones,
