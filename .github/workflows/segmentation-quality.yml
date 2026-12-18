@@ -1,7 +1,7 @@
 name: Room segmentation quality
 on:
   push:
-    branches: [dev, fix/map-preview-unknown]
+    branches: [dev, fix/map-preview-unknown, fix/map-aligned-coordinates]
   pull_request:
     branches: [dev]
   workflow_dispatch:
@@ -59,7 +59,7 @@ jobs:
             cmake --build "$RUNNER_TEMP/build-$side/bin" -j2
           }
           build HEAD candidate
-          if [[ "${GITHUB_REF_NAME}" == fix/map-preview-unknown || "${GITHUB_HEAD_REF:-}" == fix/map-preview-unknown ]] ||
+          if [[ "${GITHUB_REF_NAME}" == fix/map-* || "${GITHUB_HEAD_REF:-}" == fix/map-* ]] ||
              git diff --quiet "$REFERENCE_SHA" HEAD -- . ':!quality' ':!.github/workflows/segmentation-quality.yml'; then
             build "$REFERENCE_SHA" reference
           fi
@@ -125,5 +125,5 @@ jobs:
           apt-get install -y libopencv-dev libyaml-cpp-dev
           source /opt/ros/jazzy/setup.bash
           cmake -S . -B /tmp/mapannotator-ros -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/mapannotator-ros --target mapannotator_ros2 test_unknown_preview -j2
+          cmake --build /tmp/mapannotator-ros --target mapannotator_ros2 test_unknown_preview test_map_geometry -j2
           ctest --test-dir /tmp/mapannotator-ros --output-on-failure

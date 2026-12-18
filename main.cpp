@@ -20,6 +20,7 @@
 #include "map_processing.hpp"
 #include "visualization.hpp"
 #include "unknown_preview.hpp"
+#include "map_geometry.hpp"
 
 using namespace mapping;
 
@@ -136,7 +137,6 @@ int main(int argc, char** argv)
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
                                                        aligned,
                                                        segmenterConfig.alignmentConfig);
-    mapInfo.theta += alignmentAngle;
 
     if (aligned.empty())
         aligned = raw8u.clone();
@@ -147,21 +147,8 @@ int main(int argc, char** argv)
     auto [rank, cropInfo] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                     segmenterConfig.denoiseConfig,
                                                                     mapInfo.resolution);
-    {
-        // Crop shifts the origin by removed left/bottom margins; apply to mapInfo.
-        int newWidth  = aligned.cols - cropInfo.left - cropInfo.right;
-        int newHeight = aligned.rows - cropInfo.top  - cropInfo.bottom;
-        if (newWidth > 0 && newHeight > 0) {
-            double dx = cropInfo.left   * mapInfo.resolution;
-            double dy = cropInfo.bottom * mapInfo.resolution;
-            double c  = std::cos(mapInfo.theta);
-            double s  = std::sin(mapInfo.theta);
-            mapInfo.originX += dx * c - dy * s;
-            mapInfo.originY += dx * s + dy * c;
-            mapInfo.width  = rank.cols;
-            mapInfo.height = rank.rows;
-        }
-    }
+    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
+                                       {cropInfo.left, cropInfo.top, rank.cols, rank.rows});
     rank.convertTo(out, CV_8U, 255);
     showMatDebug("Denoised Map", out);
 
