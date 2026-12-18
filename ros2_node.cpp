@@ -403,7 +403,8 @@ private:
 
     void publishRcAgentZones(const std::vector<AgentZoneInfo> &zones)
     {
-        if (!rc_agent_pub_ || zones.empty())
+        // Empty results replace old zones; silence would leave them visible.
+        if (!rc_agent_pub_)
             return;
         std_msgs::msg::String packed;
         packed.data = serializeAgentZones(zones);

@@ -1,7 +1,7 @@
 name: Room segmentation quality
 on:
   push:
-    branches: [dev, fix/map-preview-unknown, fix/map-aligned-coordinates, fix/observed-single-room, fix/observed-disconnected-rooms]
+    branches: [dev, fix/map-preview-unknown, fix/map-aligned-coordinates, fix/observed-single-room, fix/observed-disconnected-rooms, fix/empty-zone-snapshot]
   pull_request:
     branches: [dev]
   workflow_dispatch:
