@@ -22,6 +22,7 @@
 #include "unknown_preview.hpp"
 #include "map_geometry.hpp"
 #include "closed_room_seed.hpp"
+#include "disconnected_rooms.hpp"
 
 using namespace mapping;
 
@@ -148,8 +149,6 @@ int main(int argc, char** argv)
     auto [rank, cropInfo] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                     segmenterConfig.denoiseConfig,
                                                                     mapInfo.resolution);
-    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
-                                       {cropInfo.left, cropInfo.top, rank.cols, rank.rows});
     rank.convertTo(out, CV_8U, 255);
     showMatDebug("Denoised Map", out);
 
@@ -175,7 +174,23 @@ int main(int argc, char** argv)
 
 
     // Этап сегментации
-    auto zones = segmentByGaussianThreshold(rank, labels, segParams);
+    std::vector<ZoneMask> zones;
+    auto detached = labels.centroids.empty()
+        ? disconnected_rooms::recover(raw8u, unknown, rank,
+              {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
+              mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams)
+        : std::nullopt;
+    if (detached) {
+        cropInfo = detached->crop;
+        rank = std::move(detached->rank);
+        labels = std::move(detached->labels);
+        zones = std::move(detached->zones);
+        rank.convertTo(out, CV_8U, 255);
+    } else {
+        zones = segmentByGaussianThreshold(rank, labels, segParams);
+    }
+    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
+                                       {cropInfo.left, cropInfo.top, rank.cols, rank.rows});
 
     // Создание матрицы зон
     cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);

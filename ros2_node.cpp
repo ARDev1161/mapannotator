@@ -17,6 +17,7 @@
 #include "unknown_preview.hpp"
 #include "map_geometry.hpp"
 #include "closed_room_seed.hpp"
+#include "disconnected_rooms.hpp"
 #include "config.hpp"
 #include "preparing/mappreprocessing.hpp"
 #include "segmentation/segmentation.hpp"
@@ -220,8 +221,6 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     auto [rank, crop] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                 cfg.denoiseConfig,
                                                                 mapInfo.resolution);
-    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
-                                       {crop.left, crop.top, rank.cols, rank.rows});
 
     cv::Mat1b binaryDilated = erodeBinary(rank, cfg.dilateConfig.kernelSize,
                                           cfg.dilateConfig.iterations);
@@ -237,7 +236,22 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
         }
     }
 
-    auto zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
+    std::vector<ZoneMask> zones;
+    auto detached = labels.centroids.empty()
+        ? disconnected_rooms::recover(raw8u, raw_unknown, binaryDilated,
+              {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows}, alignmentAngle,
+              mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params)
+        : std::nullopt;
+    if (detached) {
+        crop = detached->crop;
+        binaryDilated = std::move(detached->rank);
+        labels = std::move(detached->labels);
+        zones = std::move(detached->zones);
+    } else {
+        zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
+    }
+    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
+                                       {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows});
 
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
     for (const auto &z : zones)

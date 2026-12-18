@@ -238,3 +238,13 @@ ros2 run mapannotator mapannotator_ros2
 семя для полностью измеренной прямоугольной комнаты с наблюдаемыми стенами.
 Это исключение не действует на повернутых кадрах, у неизвестной границы или
 при наличии другой измеренной свободной области за пределами кадрирования.
+
+
+### Completely observed disconnected rooms
+
+When the normal pipeline finds no room seeds, an unrotated map made
+entirely of separate rectangular rooms can recover regions outside the
+largest-contour crop. This fallback requires a measured occupied rim around
+each room and retains the existing area and clearance limits. Unknown cells
+cannot serve as supporting wall evidence. The original filter and wall
+extension rules are unchanged, and existing seeded maps take the usual path.
