@@ -1,5 +1,6 @@
 #include "tracker.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -69,6 +70,15 @@ double peakSimilarity(const Shape& a, const Shape& b) {
 }
 } // namespace
 
+void Track::remember(const Shape& observation) {
+    if (!shape.cells.empty() && shape.cells != observation.cells &&
+        std::find(history.begin(), history.end(), shape.cells) == history.end()) {
+        if (history.size() == 3) history.erase(history.begin()+1);
+        history.push_back(shape.cells);
+    }
+    shape = observation;
+}
+
 std::string Track::observeType(const std::string& observation) {
     if (composite) return type.empty() ? observation : type;
     if (type.empty() || type == "Unknown") type = observation;
@@ -84,9 +94,13 @@ std::string Track::observeType(const std::string& observation) {
 
 std::map<int,int> Tracker::update(const std::map<int,Shape>& observations) {
     std::vector<int> ids, labels;
-    std::map<Cell, std::vector<size_t>> index;
+    // Index all templates, but infer merges only from the current one.
+    using Slot = std::pair<size_t, size_t>;
+    std::map<Cell, std::vector<Slot>> index;
     for (const auto& [id, t] : tracks) {
-        for (auto cell : t.shape.cells) index[cell].push_back(ids.size());
+        for (auto cell : t.shape.cells) index[cell].emplace_back(ids.size(), 0);
+        for (size_t k = 0; k < t.history.size(); ++k)
+            for (auto cell : t.history[k]) index[cell].emplace_back(ids.size(), k+1);
         ids.push_back(id);
     }
     Matrix weights, coverage;
@@ -95,19 +109,34 @@ std::map<int,int> Tracker::update(const std::map<int,Shape>& observations) {
         labels.push_back(label);
         auto& row = weights.emplace_back(ids.size(), 0.0);
         auto& covered = coverage.emplace_back(ids.size(), 0.0);
+        std::vector<std::array<size_t,4>> hits(ids.size());
+        std::vector<Slot> touched;
         for (auto cell : shape.cells) {
             auto it = index.find(cell);
             if (it != index.end())
-                for (auto j : it->second) ++covered[j];
+                for (auto [j,k] : it->second)
+                    if (++hits[j].at(k) == 1) touched.emplace_back(j,k);
         }
-        for (size_t j = 0; j < ids.size(); ++j) {
-            if (!covered[j]) continue; // avoid matching across thin walls
-            const auto& old = tracks.at(ids[j]).shape;
+        for (auto [j,k] : touched) {
+            const auto intersection = hits[j][k];
+            const auto& track = tracks.at(ids[j]);
+            const auto& old = track.shape;
+            const auto& cells = k ? track.history[k-1] : old.cells;
+            const double iou = double(intersection)/(cells.size()+shape.cells.size()-intersection);
+            // A precise historical match must beat two weak cross-assignments.
+            // Small footprints can alias on the coarse grid, so retain peak scoring.
+            if (cells.size() >= 4 && iou > 0.5) {
+                double bonus = iou == 1.0 ? 8.0 : 2.0 + iou;
+                if (!k) bonus += 0.01;
+                row[j] = std::max(row[j],bonus);
+            }
+            if (k) continue;
+            covered[j] = intersection;
             const double dice = 2*covered[j]/(shape.cells.size()+old.cells.size());
             covered[j] /= old.cells.size();
             const double score = old.peaks.empty() || shape.peaks.empty() ? dice :
                 0.65*dice + 0.35*peakSimilarity(old,shape);
-            if (score >= 0.28 || (covered[j] >= 0.7 && dice >= 0.15)) row[j] = score;
+            if (score >= 0.28 || (covered[j] >= 0.7 && dice >= 0.15)) row[j] = std::max(row[j],score);
         }
     }
     auto matched = assignment(weights);
@@ -134,7 +163,7 @@ std::map<int,int> Tracker::update(const std::map<int,Shape>& observations) {
             t.composite = true;
         }
         // Preserve BOTH templates through a temporary merge.
-        if (!t.composite || t.shape.cells.empty()) t.shape = observations.at(labels[i]);
+        if (!t.composite || t.shape.cells.empty()) t.remember(observations.at(labels[i]));
     }
     return result;
 }

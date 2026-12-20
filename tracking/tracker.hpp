@@ -17,6 +17,9 @@ struct Shape {
 
 struct Track {
     Shape shape;
+    // Keep the first observed footprint and two recent distinct alternatives.
+    std::vector<std::set<Cell>> history;
+    void remember(const Shape& observation);
     std::string state = "active";
     int mergedInto = 0;
     std::string type, pending, manualType, name;

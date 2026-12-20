@@ -19,6 +19,7 @@
 #include "utils.hpp"
 #include "map_processing.hpp"
 #include "tracking/geometry.hpp"
+#include "tracking/enclosures.hpp"
 #include "tracking/snapshot.hpp"
 #include "visualization.hpp"
 
@@ -148,6 +149,7 @@ int main(int argc, char** argv) try
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
                                                        aligned,
                                                        segmenterConfig.alignmentConfig);
+    const auto sourceMap = mapInfo;
     if (snapshot) tracking::compensateAlignment(mapInfo, alignmentAngle);
     else mapInfo.theta += alignmentAngle;
 
@@ -190,6 +192,14 @@ int main(int argc, char** argv) try
 
     // Этап сегментации
     auto zones = segmentByGaussianThreshold(rank, labels, segParams);
+
+    if (snapshot && alignmentAngle == 0.0 &&
+        tracking::recoverEnclosures(raw, (raw > 65) & (raw < 250), mapInfo.resolution,
+                                    segmenterConfig.denoiseConfig.compInMinAreaM2,
+                                    seedClearancePx, 0, rank, labels, zones)) {
+        cropInfo = {};
+        mapInfo = sourceMap;
+    }
 
     // Создание матрицы зон
     if (snapshot)

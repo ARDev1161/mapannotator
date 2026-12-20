@@ -1,4 +1,5 @@
 #include "../tracking/geometry.hpp"
+#include "../tracking/enclosures.hpp"
 #include "../tracking/snapshot.hpp"
 #include "../pddl/pddlgenerator.h"
 #include <filesystem>
@@ -35,9 +36,14 @@ int main() {
     const int id = process(first.tracker,17,0);
     first.tracker.tracks.at(id).name = "Кухня";
     first.tracker.tracks.at(id).manualType = "Room.Kitchenette";
+    auto base = first.tracker.tracks.at(id).shape;
+    auto moved = base;
+    moved.cells.erase(moved.cells.begin());
+    CHECK(first.tracker.update({{100,moved}}).at(100) == id);
     first.save();
     tracking::Snapshot restored{"site-a",first.path,{}};
     restored.load();
+    CHECK(restored.tracker.tracks.at(id).history.at(0) == base.cells);
     CHECK(process(restored.tracker,90,25) == id);
     CHECK(restored.tracker.tracks.at(id).name == "Кухня");
     CHECK(restored.tracker.tracks.at(id).manualType == "Room.Kitchenette");
@@ -51,6 +57,22 @@ int main() {
     try { restored.load(); } catch (const std::exception&) { rejected = true; }
     CHECK(rejected);
     std::filesystem::remove(first.path);
+
+    cv::Mat1b raw(40,80,uchar(0)), unknown(40,80,uchar(0));
+    raw(cv::Rect(3,3,30,30)).setTo(255);
+    raw(cv::Rect(43,3,30,30)).setTo(255);
+    raw(13,13)=0;
+    cv::Mat rank;
+    LabelsInfo points;
+    std::vector<ZoneMask> zones;
+    unknown(2,4)=255;
+    CHECK(!tracking::recoverEnclosures(raw,unknown,0.05,1,0,0,rank,points,zones));
+    CHECK(zones.empty());
+    unknown(2,4)=0;
+    CHECK(!tracking::recoverEnclosures(raw,unknown,0.05,1,20,0,rank,points,zones));
+    CHECK(tracking::recoverEnclosures(raw,unknown,0.05,1,0,0,rank,points,zones));
+    CHECK(zones.size()==2 && cv::countNonZero(rank)==1799);
+    CHECK(!rank.at<uchar>(13,13));
 
     mapping::ZoneGraph graph;
     auto n = graph.addNode(12,ZoneType{},4,8,{0,0},{});

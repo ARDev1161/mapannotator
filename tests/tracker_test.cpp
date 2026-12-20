@@ -49,6 +49,18 @@ int main() {
     const auto old = split.update({{10,both}}).at(10);
     ids = split.update({{1,right},{2,left}});
     CHECK(ids.at(2) == old && ids.at(1) != old);
+    // After incremental drift the last observation no longer intersects
+    // the original room. The first footprint must survive eviction.
+    Tracker drift;
+    const int initial = drift.update({{11,room(-10,10)}}).at(11);
+    drift.tracks.at(initial).name = "lab";
+    for (int i=1; i<=8; ++i)
+        CHECK(drift.update({{12,room(-10+2*i,10)}}).at(12) == initial);
+    CHECK(drift.tracks.at(initial).history.size() == 3);
+    CHECK(drift.update({{34,room(-10,10)}}).at(34) == initial);
+    CHECK(drift.tracks.at(initial).name == "lab");
+    CHECK(drift.update({{45,room(100,10)}}).at(45) != initial);
+
     Tracker corridor;
     left.peaks.clear();
     corridor.update({{42,left}});

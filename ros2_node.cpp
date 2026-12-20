@@ -23,6 +23,7 @@
 #include "pddl/pddlgenerator.h"
 #include "map_processing.hpp"
 #include "tracking/geometry.hpp"
+#include "tracking/enclosures.hpp"
 #include "tracking/snapshot.hpp"
 
 using namespace std::placeholders;
@@ -202,6 +203,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                        const std::string &start_zone,
                                        const std::string &goal_zone,
                                        tracking::Snapshot* snapshot,
+                                       const cv::Mat1b& unknown,
                                        cv::Mat *vis_out = nullptr,
                                        std::vector<AgentZoneInfo> *agent_zones_out = nullptr,
                                        int chain_method = cv::CHAIN_APPROX_SIMPLE)
@@ -217,6 +219,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
         aligned = raw8u.clone();
     mapInfo.height = aligned.rows;
     mapInfo.width = aligned.cols;
+    const auto sourceMap = mapInfo;
     if (snapshot) tracking::compensateAlignment(mapInfo, alignmentAngle);
     else mapInfo.theta += alignmentAngle;
 
@@ -245,6 +248,14 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     LabelsInfo labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
     auto zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
 
+    if (snapshot && alignmentAngle == 0.0 && cfg.dilateConfig.kernelSize % 2 == 1 &&
+        tracking::recoverEnclosures(raw, unknown, mapInfo.resolution,
+                                    cfg.denoiseConfig.compInMinAreaM2, seg_params.seedClearancePx,
+                                    (cfg.dilateConfig.kernelSize/2)*cfg.dilateConfig.iterations,
+                                    binaryDilated, labels, zones)) {
+        crop = {};
+        mapInfo = sourceMap;
+    }
     if (snapshot)
         tracking::relabel(snapshot->tracker, mapInfo, binaryDilated, zones, labels);
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
@@ -357,11 +368,14 @@ private:
             return;
         }
         cv::Mat1b map(msg->info.height, msg->info.width);
+        cv::Mat1b unknown;
+        if (tracking_) unknown.create(map.size());
         for (size_t y = 0; y < msg->info.height; ++y)
         {
             for (size_t x = 0; x < msg->info.width; ++x)
             {
                 int8_t v = msg->data[y * msg->info.width + x];
+                if (tracking_) unknown(msg->info.height - 1 - y, x) = (v<0 || (v>0 && v<65)) ? 255 : 0;
                 uint8_t val = (v == 0) ? 255 : 0; // treat unknown as obstacle
                 map.at<uint8_t>(msg->info.height - 1 - y, x) = val;
             }
@@ -388,7 +402,7 @@ private:
             auto candidate = state_;
             pddl = generatePddlFromMap(map, config_,
                                               seg_params_,
-                                              start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, &vis,
+                                              start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, unknown, &vis,
                                               &agent_zones,
                                               chain_approx_method_);
             if (tracking_) {

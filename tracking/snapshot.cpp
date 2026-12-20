@@ -5,6 +5,8 @@
 #include <fstream>
 #include <iomanip>
 #include <locale>
+#include <sstream>
+#include <limits>
 #include <stdexcept>
 
 namespace tracking {
@@ -15,6 +17,38 @@ void require(bool ok) {
 
 void checkText(const std::string& s) {
     for (unsigned char c : s) require(c >= 32);
+}
+// Sorted cells are stored as vertical runs. Use a single scalar per
+// footprint to avoid creating one YAML node per historical grid cell.
+std::string encode(const std::set<Cell>& cells) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    for (auto it = cells.begin(); it != cells.end();) {
+        auto [x, first] = *it++;
+        int last = first;
+        while (it != cells.end() && it->first == x &&
+               static_cast<long long>(it->second) == last + 1LL)
+            last = (it++)->second;
+        out << x << ' ' << first << ' ' << last << ' ';
+    }
+    return out.str();
+}
+
+std::set<Cell> decode(const std::string& encoded) {
+    std::istringstream in(encoded);
+    in.imbue(std::locale::classic());
+    std::set<Cell> cells;
+    int x, first, last;
+    while (!(in >> std::ws).eof()) {
+        require(bool(in >> x >> first >> last));
+        require(first <= last && last - static_cast<long long>(first) < 10000000);
+        for (long long y=first; y<=last; ++y) {
+            require(cells.size() < 10000000);
+            require(cells.emplace(x,static_cast<int>(y)).second);
+        }
+    }
+    require(!cells.empty());
+    return cells;
 }
 } // namespace
 
@@ -48,6 +82,11 @@ void Snapshot::load() {
             t.shape.cells.emplace(c[0].as<int>(), c[1].as<int>());
         }
         require(!t.shape.cells.empty());
+        if (const auto past = z["history"]) {
+            require(past.IsSequence() && past.size() <= 3);
+            for (const auto& item : past)
+                t.history.push_back(decode(item.as<std::string>()));
+        }
         for (const auto& p : z["peaks"]) {
             require(p.IsSequence() && p.size() == 3);
             Peak peak{p[0].as<double>(), p[1].as<double>(), p[2].as<double>()};
@@ -94,6 +133,13 @@ void Snapshot::save() const {
             if (comma) out << ',';
             comma = true;
             out << '[' << p.x << ',' << p.y << ',' << p.radius << ']';
+        }
+        out << R"(],"history":[)";
+        comma = false;
+        for (const auto& cells : t.history) {
+            if (comma) out << ',';
+            comma = true;
+            out << std::quoted(encode(cells));
         }
         out << "]}";
     }

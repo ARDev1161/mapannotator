@@ -137,7 +137,7 @@ def main():
         failures = []
         with open('metrics.jsonl','w') as out:
             for row in rows:
-                if 'error' in row:
+                if 'error' in row or not row['return']['perfect']:
                     failures.append(row['case'])
                 line = json.dumps(row, separators=(',',':'))
                 print('MEASURE',line,flush=True)
@@ -145,7 +145,7 @@ def main():
 
 
         if failures:
-            raise SystemExit(f"Incomplete sequences: {failures}")
+            raise SystemExit(f"Incomplete sequences or changed identities on return: {failures}")
 
 
 if __name__ == '__main__':
