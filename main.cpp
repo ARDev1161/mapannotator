@@ -28,6 +28,7 @@
 #include "map_geometry.hpp"
 #include "closed_room_seed.hpp"
 #include "disconnected_rooms.hpp"
+#include "zone_filters/zone_filters.hpp"
 
 using namespace mapping;
 
@@ -67,6 +68,8 @@ int main(int argc, char** argv) try
             snapshot = &state;
         }
     }
+    // Optional zone filters (config: zone_filters: {enabled: [...], <filter>: {...}}).
+    const auto zoneFilters = zone_filters::Pipeline::fromYaml(config["zone_filters"]);
 
     if (config["segmentation"])
     {
@@ -234,6 +237,12 @@ int main(int argc, char** argv) try
         } else {
             zones = segmentByGaussianThreshold(rank, labels, segParams);
         }
+    }
+    if (!zoneFilters.empty()) {
+        const auto ctx = zone_filters::Context::fromMap(cv::Mat1b(raw8u >= 250), unknown, alignmentAngle,
+            {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, mapInfo.resolution);
+        for (const auto& r : zoneFilters.apply(zones, labels, ctx))
+            std::cout << "[info] zone " << r.label << " removed by " << r.filter << ": " << r.why << std::endl;
     }
     mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
                                        {cropInfo.left, cropInfo.top, rank.cols, rank.rows});

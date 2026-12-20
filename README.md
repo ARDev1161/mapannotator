@@ -336,3 +336,23 @@ ctest --test-dir build --output-on-failure
 g++ -std=c++17 -O2 tracking/tracker.cpp tests/tracking_stress.cpp -o /tmp/tracking_stress
 /tmp/tracking_stress
 ```
+
+## Фильтры зон (необязательные)
+
+Фильтры применяются после сегментации и не зависят от её метода: каждый получает
+маску зоны и маски входной карты (наблюдаемое свободное пространство и неизвестные
+клетки) в кадре зон и решает, оставить ли зону. Отклонённые зоны не попадают в граф,
+трекинг, PDDL и сообщение для rc_agent. По умолчанию фильтры выключены.
+
+| Фильтр | Убирает | Параметры (по умолчанию) |
+|---|---|---|
+| `unknown_fringe` | узкие полосы, у которых граница в основном неизвестность: лучи лидара через двери и окна в неисследованное пространство | `max_unknown_border` 0.4, `min_p90_clearance_m` 0.75 |
+| `min_clearance` | зоны, где нет клетки с таким просветом (робот не помещается) | `min_clearance_m` 0.25 |
+
+CLI: блок `zone_filters` в YAML-конфиге (пример в `default.yml`).
+ROS 2: `-p "zone_filters.enabled:=[unknown_fringe,min_clearance]"` и
+`-p zone_filters.unknown_fringe.max_unknown_border:=0.4` и т. п.
+Причина каждого удаления пишется в лог.
+
+Новый фильтр: класс-наследник `zone_filters::ZoneFilter` и запись в `registry()`
+в `zone_filters/zone_filters.cpp`; сегментацию менять не нужно.

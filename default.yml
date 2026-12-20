@@ -1,3 +1,9 @@
 # Default configuration placeholder for mapannotator CLI.
 # At the moment the binary only needs the file to exist so we keep it empty,
 # but the structure can be extended later.
+
+# Optional zone filters, applied after segmentation (none enabled by default).
+# zone_filters:
+#   enabled: [unknown_fringe, min_clearance]
+#   unknown_fringe: { max_unknown_border: 0.4, min_p90_clearance_m: 0.75 }
+#   min_clearance: { min_clearance_m: 0.25 }

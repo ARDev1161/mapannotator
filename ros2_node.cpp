@@ -20,6 +20,7 @@
 #include "map_geometry.hpp"
 #include "closed_room_seed.hpp"
 #include "disconnected_rooms.hpp"
+#include "zone_filters/zone_filters.hpp"
 #include "config.hpp"
 #include "preparing/mappreprocessing.hpp"
 #include "segmentation/segmentation.hpp"
@@ -213,7 +214,8 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                        const cv::Mat1b& unknown,
                                        cv::Mat *vis_out = nullptr,
                                        std::vector<AgentZoneInfo> *agent_zones_out = nullptr,
-                                       int chain_method = cv::CHAIN_APPROX_SIMPLE)
+                                       int chain_method = cv::CHAIN_APPROX_SIMPLE,
+                                       const zone_filters::Pipeline *zoneFilters = nullptr)
 {
     cv::Mat raw8u;
     raw.convertTo(raw8u, CV_8UC1);
@@ -282,6 +284,13 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
             zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
         }
     }
+    if (zoneFilters && !zoneFilters->empty()) {
+        const auto ctx = zone_filters::Context::fromMap(cv::Mat1b(raw8u > 0), raw_unknown, alignmentAngle,
+            {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows}, mapInfo.resolution);
+        for (const auto& r : zoneFilters->apply(zones, labels, ctx))
+            RCLCPP_INFO(rclcpp::get_logger("mapannotator"), "Zone %d removed by %s: %s",
+                        r.label, r.filter.c_str(), r.why.c_str());
+    }
     mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
                                        {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows});
 
@@ -341,6 +350,17 @@ class MapAnnotatorNode : public rclcpp::Node
 public:
     MapAnnotatorNode() : Node("map_annotator_node")
     {
+        // Optional zone filters: zone_filters.enabled + zone_filters.<filter>.<parameter>.
+        for (const auto &name : declare_parameter("zone_filters.enabled", std::vector<std::string>{})) {
+            const auto it = zone_filters::registry().find(name);
+            if (it == zone_filters::registry().end())
+                throw std::invalid_argument("unknown zone filter '" + name + "'");
+            zone_filters::Params params;
+            for (const auto &[key, value] : it->second.defaults)
+                params[key] = declare_parameter("zone_filters." + name + "." + key, value);
+            zone_filters_.add(name, params);
+            RCLCPP_INFO(get_logger(), "Zone filter %s enabled", name.c_str());
+        }
         tracking_ = declare_parameter("tracking.enabled", false);
         state_.path = declare_parameter("tracking.path", std::string());
         state_.mapId = declare_parameter("tracking.map_id", std::string());
@@ -512,7 +532,7 @@ private:
                                               seg_params_,
                                               start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, &vis,
                                               &agent_zones,
-                                              chain_approx_method_);
+                                              chain_approx_method_, &zone_filters_);
             if (tracking_) {
                 candidate.save();
                 state_ = std::move(candidate);
@@ -583,6 +603,7 @@ private:
     rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr segmentation_pub_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr rc_agent_pub_;
     bool tracking_{false};
+    zone_filters::Pipeline zone_filters_;
     tracking::Snapshot state_;
     nav_msgs::msg::OccupancyGrid::SharedPtr last_;
     std_msgs::msg::String cached_pddl_;

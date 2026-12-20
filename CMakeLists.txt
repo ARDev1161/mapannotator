@@ -55,11 +55,17 @@ set(PDDL_SRC
     pddl/pddlgenerator.h pddl/pddlgenerator.cpp
 )
 
+# Optional post-segmentation zone filters (off unless configured).
+set(ZONE_FILTERS_SRC
+    zone_filters/zone_filters.hpp zone_filters/zone_filters.cpp
+)
+
 add_executable(${PROJECT_NAME}_cli main.cpp
                                ${ZONEGRAPH_SRC}
                                ${PREPARING_SRC}
                                ${SEGMENTATION_SRC}
                                ${PDDL_SRC}
+                               ${ZONE_FILTERS_SRC}
                                map_processing.cpp
                                utils.hpp config.hpp)
 
@@ -72,6 +78,7 @@ if(MAPANNOTATOR_BUILD_ROS2)
                                    ${PREPARING_SRC}
                                    ${SEGMENTATION_SRC}
                                    ${PDDL_SRC}
+                                   ${ZONE_FILTERS_SRC}
                                    map_processing.cpp
                                    utils.hpp config.hpp)
     target_link_libraries(${PROJECT_NAME}_ros2
@@ -112,4 +119,8 @@ if(BUILD_TESTING)
     target_include_directories(test_closed_room_seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_closed_room_seed PRIVATE ${OpenCV_LIBS})
     add_test(NAME closed_room_seed COMMAND test_closed_room_seed)
+    add_executable(test_zone_filters quality/test_zone_filters.cpp zone_filters/zone_filters.cpp)
+    target_include_directories(test_zone_filters PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_zone_filters PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME zone_filters COMMAND test_zone_filters)
 endif()
