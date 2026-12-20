@@ -243,7 +243,19 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
         // method) shifts clearance ratios enough to split the lab hall into 4.
         cv::Mat1b freeMap;
         rank.convertTo(freeMap, CV_8U);
-        zones = segmentByNormalizedClearance(freeMap, labels, p);
+        // Separate, fully observed rooms: the crop keeps only the largest one,
+        // so recover the others first (a no-op on ordinary maps).
+        auto detached = disconnected_rooms::recover(raw8u, raw_unknown, freeMap,
+                  {crop.left, crop.top, freeMap.cols, freeMap.rows}, alignmentAngle,
+                  mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params);
+        if (detached) {
+            crop = detached->crop;
+            binaryDilated = std::move(detached->rank);
+            labels = std::move(detached->labels);
+            zones = std::move(detached->zones);
+        } else {
+            zones = segmentByNormalizedClearance(freeMap, labels, p);
+        }
     } else {
         labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
         if (labels.centroids.empty()) {

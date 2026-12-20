@@ -194,7 +194,20 @@ int main(int argc, char** argv) try
     LabelsInfo labels;
     std::vector<ZoneMask> zones;
     if (segParams.method == SegmentationParams::Method::Clearance) {
-        zones = segmentByNormalizedClearance(rank, labels, segParams);
+        // Separate, fully observed rooms: the crop keeps only the largest one,
+        // so recover the others first (a no-op on ordinary maps).
+        auto detached = disconnected_rooms::recover(raw8u, unknown, rank,
+                  {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
+                  mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams);
+        if (detached) {
+            cropInfo = detached->crop;
+            rank = std::move(detached->rank);
+            labels = std::move(detached->labels);
+            zones = std::move(detached->zones);
+            rank.convertTo(out, CV_8U, 255);
+        } else {
+            zones = segmentByNormalizedClearance(rank, labels, segParams);
+        }
     } else {
         labels = LabelMapping::computeLabels(rank, /*invert=*/false);
         if (labels.centroids.empty()) {

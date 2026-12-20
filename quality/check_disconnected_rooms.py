@@ -53,7 +53,14 @@ def main():
     _, repeat, _ = run(binary, config)
     assert np.array_equal(actual, repeat), "unstable room ids"
     _, unknown_rim, _ = run(binary, config, lambda raw: raw.__setitem__((19, 80), 205))
-    assert not np.any(unknown_rim), "fallback inferred a wall from unknown"
+    if os.environ.get("MAPANNOTATOR_METHOD", "clearance") == "gaussian":
+        # No seed and no fallback: the gaussian method yields no zone at all.
+        assert not np.any(unknown_rim), "fallback inferred a wall from unknown"
+    else:
+        # The clearance method still segments the room the crop kept; the
+        # fallback must not bring back the second room.
+        rooms = [label for label in (1, 2) if np.any(unknown_rim[truth == label])]
+        assert len(rooms) <= 1, "fallback inferred a wall from unknown"
     print("Two disjoint rooms: exact masks, deterministic IDs, no overlap/edge; unknown rim rejected.")
 
 
