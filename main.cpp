@@ -1,4 +1,3 @@
-#include <cstdlib>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -133,7 +132,6 @@ int main(int argc, char** argv)
 
     // выравнивание карты(поворот)
     cv::Mat aligned;
-    if (std::getenv("MAPANNOTATOR_NO_ALIGN")) segmenterConfig.alignmentConfig.enable = false;
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
                                                        aligned,
                                                        segmenterConfig.alignmentConfig);
@@ -173,19 +171,11 @@ int main(int argc, char** argv)
     segParams.threshold = 0.5;
     segParams.seedClearancePx = seedClearancePx;
 
-    // MAPANNOTATOR_METHOD=gaussian selects the original seed/erosion method.
-    const char *method = std::getenv("MAPANNOTATOR_METHOD");
-    segParams.method = parseSegmentationMethod(method ? method : "clearance");
-    segParams.resolution = mapInfo.resolution;
+    // Получение меток
+    LabelsInfo labels = LabelMapping::computeLabels(rank, /*invert=*/false);
 
-    LabelsInfo labels;
-    std::vector<ZoneMask> zones;
-    if (segParams.method == SegmentationParams::Method::Clearance) {
-        zones = segmentByNormalizedClearance(rank, labels, segParams);
-    } else {
-        labels = LabelMapping::computeLabels(rank, /*invert=*/false);
-        zones = segmentByGaussianThreshold(rank, labels, segParams);
-    }
+    // Этап сегментации
+    auto zones = segmentByGaussianThreshold(rank, labels, segParams);
 
     // Создание матрицы зон
     cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);
