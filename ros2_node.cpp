@@ -341,7 +341,11 @@ private:
         if (!msg->info.height || !msg->info.width ||
             msg->data.size() != static_cast<size_t>(msg->info.height)*msg->info.width)
             return;
-        const bool cached = tracking_ && last_ && last_->header.frame_id == msg->header.frame_id &&
+        if (tracking_ && last_ && last_->header.frame_id != msg->header.frame_id) {
+            RCLCPP_ERROR(get_logger(), "Map frame changed during tracking");
+            return;
+        }
+        const bool cached = tracking_ && last_ &&
             last_->info.width == msg->info.width && last_->info.height == msg->info.height &&
             last_->info.origin == msg->info.origin && last_->info.resolution == msg->info.resolution &&
             last_->data == msg->data;

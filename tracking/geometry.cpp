@@ -14,7 +14,8 @@ void compensateAlignment(MapInfo& map, double degrees) {
 
 void relabel(Tracker& tracker, const MapInfo& map, const cv::Mat1b& freeSpace,
              std::vector<ZoneMask>& zones, LabelsInfo& labels) {
-    if (zones.empty() || !(map.resolution > 0) || !std::isfinite(map.resolution))
+    if (zones.empty() || !(map.resolution > 0) || !std::isfinite(map.resolution) ||
+        !std::isfinite(map.theta) || !std::isfinite(map.originX) || !std::isfinite(map.originY))
         throw std::runtime_error("cannot track empty zones or invalid resolution");
     // Segmentation replaces seed coordinates with final centroids. Detect
     // maxima on the original free space, without artificial zone boundaries.
@@ -32,6 +33,8 @@ void relabel(Tracker& tracker, const MapInfo& map, const cv::Mat1b& freeSpace,
         cv::findNonZero(z.mask, points);
         for (auto pt : points) {
             const auto world = pixelToWorld(pt,map);
+            if (!(std::abs(world.x) < 3e8 && std::abs(world.y) < 3e8))
+                throw std::runtime_error("zone coordinate outside grid range");
             shape.cells.emplace(static_cast<int>(std::floor(world.x/cellSize)),
                                 static_cast<int>(std::floor(world.y/cellSize)));
             const double r = distance(pt)*map.resolution;
@@ -49,6 +52,7 @@ void relabel(Tracker& tracker, const MapInfo& map, const cv::Mat1b& freeSpace,
         }
     }
     const auto ids = tracker.update(observations);
+    // The raster uses sparse IDs. numLabels remains a count, never an ID bound.
     auto old = std::move(labels.centroids);
     labels.centroids.clear();
     labels.centroidLabels.setTo(0);

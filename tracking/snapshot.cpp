@@ -32,6 +32,7 @@ void Snapshot::load() {
         require(id > 0 && id < loaded.next && !loaded.tracks.count(id));
         auto& t = loaded.tracks[id];
         t.state = z["state"].as<std::string>();
+        require(t.state == "active" || t.state == "merged" || t.state == "missing");
         t.mergedInto = z["merged_into"].as<int>();
         t.type = z["type"].as<std::string>();
         t.manualType = z["manual_type"].as<std::string>("");

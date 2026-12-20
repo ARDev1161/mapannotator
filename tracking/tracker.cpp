@@ -107,7 +107,7 @@ std::map<int,int> Tracker::update(const std::map<int,Shape>& observations) {
             covered[j] /= old.cells.size();
             const double score = old.peaks.empty() || shape.peaks.empty() ? dice :
                 0.65*dice + 0.35*peakSimilarity(old,shape);
-            if (score >= 0.28 || covered[j] >= 0.7) row[j] = score;
+            if (score >= 0.28 || (covered[j] >= 0.7 && dice >= 0.15)) row[j] = score;
         }
     }
     auto matched = assignment(weights);
