@@ -244,7 +244,10 @@ inline bool isHeadlessMode() {
     static bool headless = [](){
         if (const char* env = std::getenv("MAPANNOTATOR_HEADLESS"))
             return std::strcmp(env, "0") != 0;
-        return false;
+        // No display on the robot: never open highgui windows (Qt aborts).
+        const char *x11 = std::getenv("DISPLAY");
+        const char *wl = std::getenv("WAYLAND_DISPLAY");
+        return !((x11 && *x11) || (wl && *wl));
     }();
     return headless;
 }

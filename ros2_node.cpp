@@ -311,11 +311,16 @@ public:
         start_zone_ = this->declare_parameter("start_zone", std::string("ROBOT_CUR_ZONE"));
         goal_zone_  = this->declare_parameter("goal_zone", std::string("ROBOT_GOAL_ZONE"));
 
+        // /map is latched (TRANSIENT_LOCAL) by map_server/slam_toolbox; a VOLATILE
+        // subscription would miss a map published before this node started.
         map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
-            map_topic_, 10, std::bind(&MapAnnotatorNode::mapCallback, this, _1));
+            map_topic_, rclcpp::QoS(1).reliable().transient_local(),
+            std::bind(&MapAnnotatorNode::mapCallback, this, _1));
         pddl_pub_ = this->create_publisher<std_msgs::msg::String>(pddl_topic_, 10);
         segmentation_pub_ = this->create_publisher<sensor_msgs::msg::Image>(segmentation_topic_, 10);
-        rc_agent_pub_ = this->create_publisher<std_msgs::msg::String>(rc_agent_topic_, 10);
+        // Latched so an rc_agent that starts later still receives the last zones.
+        rc_agent_pub_ = this->create_publisher<std_msgs::msg::String>(
+            rc_agent_topic_, rclcpp::QoS(1).reliable().transient_local());
     }
 
 private:
@@ -387,8 +392,13 @@ private:
 
     void publishRcAgentZones(const std::vector<AgentZoneInfo> &zones)
     {
-        if (!rc_agent_pub_ || zones.empty())
+        if (!rc_agent_pub_)
             return;
+        if (zones.empty())
+            RCLCPP_WARN(this->get_logger(),
+                        "Segmentation produced no zones; publishing empty zone list");
+        else
+            RCLCPP_INFO(this->get_logger(), "Publishing %zu zones", zones.size());
         std_msgs::msg::String packed;
         packed.data = serializeAgentZones(zones);
         rc_agent_pub_->publish(packed);
