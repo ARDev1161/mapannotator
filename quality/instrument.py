@@ -1,8 +1,11 @@
 """Instrument a temporary copy of the CLI; never modify the checked-in product."""
 import argparse
+import re
 from pathlib import Path
 
-MARK = "    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids);"
+# The CLI's buildGraph call; later arguments (e.g. the zone tracker) may vary.
+MARK = re.compile(r"^    buildGraph\(graph, zones, segmentation, mapInfo, labels\.centroids[^;]*\);\n",
+                  re.M)
 DUMP = r'''
     // Quality-only observation: the same labels used by the real CLI.
     cv::Mat overlap = cv::Mat::zeros(segmentation.size(), CV_32S);
@@ -51,6 +54,7 @@ if __name__ == "__main__":
     a = p.parse_args()
     assert a.source.resolve() != a.output.resolve(), "Use a temporary source copy"
     source = a.source.read_text()
-    if source.count(MARK) != 1:
+    calls = MARK.findall(source)
+    if len(calls) != 1:
         raise SystemExit("CLI changed: review quality instrumentation anchor")
-    a.output.write_text(source.replace(MARK, MARK + "\n" + DUMP))
+    a.output.write_text(source.replace(calls[0], calls[0] + DUMP))
