@@ -437,7 +437,9 @@ public:
                 std::chrono::duration<double>(min_period_s_),
                 std::bind(&MapAnnotatorNode::processPendingMap, this));
         }
-        pddl_pub_ = this->create_publisher<std_msgs::msg::String>(pddl_topic_, 10);
+        // Latched like the zones: a planner that starts later still gets the last map PDDL.
+        pddl_pub_ = this->create_publisher<std_msgs::msg::String>(
+            pddl_topic_, rclcpp::QoS(1).reliable().transient_local());
         segmentation_pub_ = this->create_publisher<sensor_msgs::msg::Image>(segmentation_topic_, 10);
         // Latched so an rc_agent that starts later still receives the last zones.
         rc_agent_pub_ = this->create_publisher<std_msgs::msg::String>(
