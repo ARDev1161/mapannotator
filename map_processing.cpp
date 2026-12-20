@@ -10,6 +10,7 @@
 #include <limits>
 #include <opencv2/ximgproc.hpp>
 #include <optional>
+#include <queue>
 #include <string>
 #include <unordered_set>
 
@@ -464,7 +465,7 @@ static int mergeLonelyFreeAreas(cv::Mat1b &occ, const cv::Mat1b &background,
   cv::bitwise_and(occ == 0, background, freeMask);
 
   cv::Mat1i compLabels;
-  int nComp = cv::connectedComponents(freeMask, compLabels, 8, CV_32S);
+  int nComp = connectedComponentsST(freeMask, compLabels, 8, CV_32S);
 
   const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, {3, 3});
   int mergedCount = 0;
@@ -556,7 +557,7 @@ keepCentroidComponent(const std::unordered_map<int, cv::Point> &centroids,
     }
 
     cv::Mat1i labels;
-    cv::connectedComponents(m, labels, 8, CV_32S);
+    connectedComponentsST(m, labels, 8, CV_32S);
 
     int compLbl = labels.at<int>(c);
 
@@ -826,4 +827,246 @@ segmentByGaussianThreshold(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   }
   labels = buildLabelsFromZones(allZones);
   return allZones;
+}
+
+//--------------------------------------------------------------------------
+//  segmentByNormalizedClearance()
+//--------------------------------------------------------------------------
+SegmentationParams::Method parseSegmentationMethod(const std::string &name)
+{
+  return name == "gaussian" ? SegmentationParams::Method::Gaussian
+                            : SegmentationParams::Method::Clearance;
+}
+
+std::vector<ZoneMask>
+segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
+                             const SegmentationParams &params)
+{
+  CV_Assert(!srcBinary.empty() && srcBinary.type() == CV_8UC1);
+  const double res = params.resolution > 0.0 ? params.resolution : 0.05;
+  const int rows = srcBinary.rows, cols = srcBinary.cols;
+
+  cv::Mat1b freeMask = srcBinary > 0;
+  cv::Mat1f dist;
+  cv::distanceTransform(freeMask, dist, cv::DIST_L2, cv::DIST_MASK_PRECISE);
+
+  // W: the largest clearance reachable within the window through free space
+  // (dilating only inside free space, so it does not leak through walls).
+  cv::Mat Wm = dist.clone(), grown;
+  const cv::Mat wallMask = freeMask == 0;
+  const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+  const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
+  for (int i = 0; i < steps; ++i) {
+    cv::dilate(Wm, grown, kernel);
+    cv::max(Wm, grown, Wm);
+    Wm.setTo(0.0f, wallMask);
+  }
+  const cv::Mat1f W = Wm;
+
+  // Zone cores: clearance close to the local maximum.
+  cv::Mat1b core(rows, cols, uchar(0));
+  for (int y = 0; y < rows; ++y) {
+    const float *d = dist.ptr<float>(y), *w = W.ptr<float>(y);
+    uchar *c = core.ptr<uchar>(y);
+    for (int x = 0; x < cols; ++x)
+      c[x] = (d[x] > 2.0f && w[x] > 0.0f && d[x] > params.clearanceCutRatio * w[x]) ? 255 : 0;
+  }
+  cv::Mat coreLab, stats, centres;
+  const int nCore = connectedComponentsWithStatsST(core, coreLab, stats, centres, 8, CV_32S);
+  const double px2 = res * res;
+  const int minCorePx = std::max(1, static_cast<int>(std::lround(params.minCoreAreaM2 / px2)));
+  std::vector<int> remap(static_cast<size_t>(std::max(nCore, 1)), 0);
+  int nextLabel = 0;
+  for (int c = 1; c < nCore; ++c)
+    if (stats.at<int>(c, cv::CC_STAT_AREA) >= minCorePx)
+      remap[c] = ++nextLabel;
+
+  cv::Mat1i lab(rows, cols, 0);
+  for (int y = 0; y < rows; ++y)
+    for (int x = 0; x < cols; ++x)
+      if (int c = coreLab.at<int>(y, x)) lab(y, x) = remap[c];
+
+  // Flood the rest of `area` from the labelled cores, widest places first:
+  // fronts meet at the narrowest point between two cores.
+  static const int dx8[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+  static const int dy8[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+  auto flood = [&](cv::Mat1i &l, const cv::Mat1b &area) {
+    struct Item { float d; int idx; int label; bool operator<(const Item &o) const { return d < o.d; } };
+    std::priority_queue<Item> pq;
+    auto pushNeighbours = [&](int y, int x, int label) {
+      for (int k = 0; k < 8; ++k) {
+        const int ny = y + dy8[k], nx = x + dx8[k];
+        if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
+        if (!area(ny, nx) || l(ny, nx)) continue;
+        pq.push({dist(ny, nx), ny * cols + nx, label});
+      }
+    };
+    for (int y = 0; y < rows; ++y)
+      for (int x = 0; x < cols; ++x)
+        if (l(y, x) && area(y, x)) pushNeighbours(y, x, l(y, x));
+    while (!pq.empty()) {
+      const Item it = pq.top();
+      pq.pop();
+      const int y = it.idx / cols, x = it.idx % cols;
+      if (l(y, x)) continue;
+      l(y, x) = it.label;
+      pushNeighbours(y, x, it.label);
+    }
+  };
+  flood(lab, freeMask);
+
+  // Free space no core reached (an isolated area): a zone of its own if big enough.
+  const int minZonePx = std::max(1, static_cast<int>(std::lround(params.minZoneAreaM2 / px2)));
+  {
+    cv::Mat1b unreached = freeMask & (lab == 0);
+    cv::Mat ul, ust, uc;
+    const int nu = connectedComponentsWithStatsST(unreached, ul, ust, uc, 8, CV_32S);
+    for (int c = 1; c < nu; ++c) {
+      if (ust.at<int>(c, cv::CC_STAT_AREA) < minZonePx) continue;
+      const int label = ++nextLabel;
+      lab.setTo(label, ul == c);
+    }
+  }
+
+  // Merge zones smaller than minZoneAreaM2 into the neighbour they share the
+  // longest border with (or drop them if they have none).
+  for (;;) {
+    std::unordered_map<int, int> area;
+    for (int y = 0; y < rows; ++y)
+      for (int x = 0; x < cols; ++x)
+        if (int l = lab(y, x)) ++area[l];
+    int smallest = 0, smallestArea = minZonePx;
+    for (const auto &[l, a] : area)
+      if (a < smallestArea) { smallest = l; smallestArea = a; }
+    if (!smallest) break;
+    std::unordered_map<int, int> border;
+    for (int y = 0; y < rows; ++y)
+      for (int x = 0; x < cols; ++x) {
+        if (lab(y, x) != smallest) continue;
+        for (int k = 0; k < 4; ++k) {
+          const int ny = y + dy8[k], nx = x + dx8[k];
+          if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
+          const int o = lab(ny, nx);
+          if (o && o != smallest) ++border[o];
+        }
+      }
+    int target = 0, best = 0;
+    for (const auto &[o, b] : border)
+      if (b > best) { best = b; target = o; }
+    lab.setTo(target, lab == smallest);
+  }
+
+  // Second pass: split big zones at their own narrowings with a larger window
+  // computed only inside the zone (the corridors cut off above no longer count).
+  if (params.splitMinAreaM2 > 0.0 && params.splitWindowM > 0.0) {
+    const int splitMinPx = static_cast<int>(std::lround(params.splitMinAreaM2 / px2));
+    const int minPartPx = static_cast<int>(std::lround(params.splitMinPartM2 / px2));
+    const int subCorePx = std::max(1, static_cast<int>(std::lround(2.0 / px2)));
+    const int splitSteps = std::max(1, static_cast<int>(std::lround(params.splitWindowM / res / 2.0)));
+    std::vector<int> big;
+    {
+      std::unordered_map<int, int> area;
+      for (int y = 0; y < rows; ++y)
+        for (int x = 0; x < cols; ++x)
+          if (int l = lab(y, x)) ++area[l];
+      for (const auto &[l, a] : area)
+        if (a >= splitMinPx) big.push_back(l);
+    }
+    for (int zid : big) {
+      const cv::Mat1b zone = lab == zid;
+      cv::Mat Wz, g;
+      dist.copyTo(Wz);
+      Wz.setTo(0.0f, zone == 0);
+      for (int i = 0; i < splitSteps; ++i) {
+        cv::dilate(Wz, g, kernel);
+        cv::max(Wz, g, Wz);
+        Wz.setTo(0.0f, zone == 0);
+      }
+      const cv::Mat1f Wzf = Wz;
+      cv::Mat1b sub(rows, cols, uchar(0));
+      for (int y = 0; y < rows; ++y)
+        for (int x = 0; x < cols; ++x)
+          if (zone(y, x) && dist(y, x) > 2.0f && Wzf(y, x) > 0.0f &&
+              dist(y, x) > params.clearanceCutRatio * Wzf(y, x))
+            sub(y, x) = 255;
+      cv::Mat sl, sst, sc;
+      const int ns = connectedComponentsWithStatsST(sub, sl, sst, sc, 8, CV_32S);
+      cv::Mat1i part(rows, cols, 0);
+      int nparts = 0;
+      for (int c = 1; c < ns; ++c) {
+        if (sst.at<int>(c, cv::CC_STAT_AREA) < subCorePx) continue;
+        ++nparts;
+        part.setTo(nparts, sl == c);
+      }
+      if (nparts < 2) continue;
+      flood(part, zone);
+      // merge parts below splitMinPartM2 into the neighbour with the longest border
+      for (;;) {
+        std::unordered_map<int, int> pa;
+        for (int y = 0; y < rows; ++y)
+          for (int x = 0; x < cols; ++x)
+            if (int q = part(y, x)) ++pa[q];
+        if (pa.size() < 2) break;
+        int smallest = 0, sa = minPartPx;
+        for (const auto &[q, a] : pa)
+          if (a < sa) { smallest = q; sa = a; }
+        if (!smallest) break;
+        std::unordered_map<int, int> border;
+        for (int y = 0; y < rows; ++y)
+          for (int x = 0; x < cols; ++x) {
+            if (part(y, x) != smallest) continue;
+            for (int k = 0; k < 4; ++k) {
+              const int ny = y + dy8[k], nx = x + dx8[k];
+              if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
+              const int o = part(ny, nx);
+              if (o && o != smallest) ++border[o];
+            }
+          }
+        int target = 0, best = 0;
+        for (const auto &[o, b] : border)
+          if (b > best) { best = b; target = o; }
+        part.setTo(target, part == smallest);
+      }
+      std::vector<int> qs;
+      for (int y = 0; y < rows; ++y)
+        for (int x = 0; x < cols; ++x)
+          if (int q = part(y, x)) qs.push_back(q);
+      std::sort(qs.begin(), qs.end());
+      qs.erase(std::unique(qs.begin(), qs.end()), qs.end());
+      for (size_t i = 1; i < qs.size(); ++i)   // the first part keeps the zone id
+        lab.setTo(++nextLabel, part == qs[i]);
+    }
+  }
+
+  // Compact labels, build masks and one centroid per zone (kept inside the zone).
+  std::vector<int> ids;
+  for (int y = 0; y < rows; ++y)
+    for (int x = 0; x < cols; ++x)
+      if (int l = lab(y, x)) ids.push_back(l);
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+
+  std::vector<ZoneMask> zones;
+  labels = LabelsInfo{};
+  labels.centroidLabels = cv::Mat1i::zeros(rows, cols);
+  int out = 0;
+  for (int id : ids) {
+    ZoneMask z;
+    z.label = ++out;
+    z.mask = cv::Mat1b(lab == id);
+    cv::Moments m = cv::moments(z.mask, true);
+    cv::Point c(static_cast<int>(std::lround(m.m10 / m.m00)),
+                static_cast<int>(std::lround(m.m01 / m.m00)));
+    c.x = std::clamp(c.x, 0, cols - 1);
+    c.y = std::clamp(c.y, 0, rows - 1);
+    if (!z.mask(c)) {  // non-convex zone: use its widest point instead
+      double mx = 0.0;
+      cv::minMaxLoc(dist, nullptr, &mx, nullptr, &c, z.mask);
+    }
+    labels.centroids[z.label] = c;
+    labels.centroidLabels(c) = z.label;
+    zones.push_back(std::move(z));
+  }
+  labels.numLabels = out + 1;
+  return zones;
 }

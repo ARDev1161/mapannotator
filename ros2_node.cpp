@@ -1,3 +1,4 @@
+#include <chrono>
 #include <rclcpp/rclcpp.hpp>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -238,8 +239,20 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     cv::Mat1b binaryDilated = erodeBinary(rank, cfg.dilateConfig.kernelSize,
                                           cfg.dilateConfig.iterations);
 
-    LabelsInfo labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
-    auto zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
+    LabelsInfo labels;
+    std::vector<ZoneMask> zones;
+    if (seg_params.method == SegmentationParams::Method::Clearance) {
+        SegmentationParams p = seg_params;
+        p.resolution = mapInfo.resolution;
+        // The undilated map: the 1-pixel erosion above (kept for the gaussian
+        // method) shifts clearance ratios enough to split the lab hall into 4.
+        cv::Mat1b freeMap;
+        rank.convertTo(freeMap, CV_8U);
+        zones = segmentByNormalizedClearance(freeMap, labels, p);
+    } else {
+        labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
+        zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
+    }
 
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
     for (const auto &z : zones)
@@ -283,18 +296,42 @@ public:
         segmentation_topic_ = this->declare_parameter("segmentation_topic", std::string("/mapannotator/segmentation"));
         rc_agent_topic_ = this->declare_parameter("rc_agent_topic", std::string("/mapannotator/rc_agent_zones"));
 
+        // Same defaults as the CLI (config.hpp): with 0 m2 every speck of SLAM
+        // noise stays an obstacle inside the rooms and splits them.
         config_.denoiseConfig.rankBinaryThreshold =
-            this->declare_parameter("denoise.rank_binary_threshold", 0.2);
+            this->declare_parameter("denoise.rank_binary_threshold",
+                                    config_.denoiseConfig.rankBinaryThreshold);
         config_.denoiseConfig.compOutMinAreaM2 =
-            this->declare_parameter("denoise.comp_out_min_area_m2", 0.0);
+            this->declare_parameter("denoise.comp_out_min_area_m2",
+                                    config_.denoiseConfig.compOutMinAreaM2);
         config_.denoiseConfig.compInMinAreaM2 =
-            this->declare_parameter("denoise.comp_in_min_area_m2", 0.0);
+            this->declare_parameter("denoise.comp_in_min_area_m2",
+                                    config_.denoiseConfig.compInMinAreaM2);
         config_.dilateConfig.kernelSize =
             this->declare_parameter("dilate.kernel_size", 3);
         config_.dilateConfig.iterations =
             this->declare_parameter("dilate.iterations", 1);
+        // Off by default: the clearance segmentation is rotation invariant, and
+        // with alignment on the zones come out rotated/shifted in the world frame.
         config_.alignmentConfig.enable =
-            this->declare_parameter("alignment.enable", true);
+            this->declare_parameter("alignment.enable", false);
+
+        seg_params_.method = parseSegmentationMethod(
+            this->declare_parameter("segmentation.method", std::string("clearance")));
+        seg_params_.clearanceCutRatio =
+            this->declare_parameter("segmentation.clearance_cut_ratio", 0.6);
+        seg_params_.clearanceWindowM =
+            this->declare_parameter("segmentation.clearance_window_m", 1.5);
+        seg_params_.minCoreAreaM2 =
+            this->declare_parameter("segmentation.min_core_area_m2", 0.4);
+        seg_params_.minZoneAreaM2 =
+            this->declare_parameter("segmentation.min_zone_area_m2", 1.0);
+        seg_params_.splitMinAreaM2 =
+            this->declare_parameter("segmentation.split_min_area_m2", 30.0);
+        seg_params_.splitWindowM =
+            this->declare_parameter("segmentation.split_window_m", 3.5);
+        seg_params_.splitMinPartM2 =
+            this->declare_parameter("segmentation.split_min_part_m2", 10.0);
 
         seg_params_.maxIter = this->declare_parameter("segmentation.max_iter", 50);
         seg_params_.sigmaStep = this->declare_parameter("segmentation.sigma_step", 0.5);
@@ -310,16 +347,52 @@ public:
 
         start_zone_ = this->declare_parameter("start_zone", std::string("ROBOT_CUR_ZONE"));
         goal_zone_  = this->declare_parameter("goal_zone", std::string("ROBOT_GOAL_ZONE"));
+        // SLAM republishes /map about twice a second and a full segmentation
+        // costs more than a core on the RB3. Segment the first map at once, then
+        // at most once per min_period_s using the newest map received (0 = every map).
+        min_period_s_ = this->declare_parameter("min_period_s", 10.0);
 
+        // /map is latched (TRANSIENT_LOCAL) by map_server/slam_toolbox; a VOLATILE
+        // subscription would miss a map published before this node started.
         map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
-            map_topic_, 10, std::bind(&MapAnnotatorNode::mapCallback, this, _1));
+            map_topic_, rclcpp::QoS(1).reliable().transient_local(),
+            std::bind(&MapAnnotatorNode::mapCallback, this, _1));
+        if (min_period_s_ > 0.0)
+        {
+            throttle_timer_ = this->create_wall_timer(
+                std::chrono::duration<double>(min_period_s_),
+                std::bind(&MapAnnotatorNode::processPendingMap, this));
+        }
         pddl_pub_ = this->create_publisher<std_msgs::msg::String>(pddl_topic_, 10);
         segmentation_pub_ = this->create_publisher<sensor_msgs::msg::Image>(segmentation_topic_, 10);
-        rc_agent_pub_ = this->create_publisher<std_msgs::msg::String>(rc_agent_topic_, 10);
+        // Latched so an rc_agent that starts later still receives the last zones.
+        rc_agent_pub_ = this->create_publisher<std_msgs::msg::String>(
+            rc_agent_topic_, rclcpp::QoS(1).reliable().transient_local());
     }
 
 private:
     void mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+    {
+        if (min_period_s_ <= 0.0 || !processed_once_)
+        {
+            processed_once_ = true;
+            pending_map_.reset();
+            processMap(msg);
+            return;
+        }
+        pending_map_ = msg; // the timer segments the newest one
+    }
+
+    void processPendingMap()
+    {
+        if (!pending_map_)
+            return;
+        auto msg = std::move(pending_map_);
+        pending_map_.reset();
+        processMap(msg);
+    }
+
+    void processMap(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
     {
         cv::Mat1b map(msg->info.height, msg->info.width);
         for (size_t y = 0; y < msg->info.height; ++y)
@@ -387,14 +460,23 @@ private:
 
     void publishRcAgentZones(const std::vector<AgentZoneInfo> &zones)
     {
-        if (!rc_agent_pub_ || zones.empty())
+        if (!rc_agent_pub_)
             return;
+        if (zones.empty())
+            RCLCPP_WARN(this->get_logger(),
+                        "Segmentation produced no zones; publishing empty zone list");
+        else
+            RCLCPP_INFO(this->get_logger(), "Publishing %zu zones", zones.size());
         std_msgs::msg::String packed;
         packed.data = serializeAgentZones(zones);
         rc_agent_pub_->publish(packed);
     }
 
     rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
+    rclcpp::TimerBase::SharedPtr throttle_timer_;
+    nav_msgs::msg::OccupancyGrid::SharedPtr pending_map_;
+    double min_period_s_{10.0};
+    bool processed_once_{false};
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pddl_pub_;
     rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr segmentation_pub_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr rc_agent_pub_;
