@@ -319,13 +319,23 @@ buildZoneIndex(const std::vector<ZoneMask> &zones) {
 //--------------------------------------------------------------------------
 //  annotateGraph()
 //--------------------------------------------------------------------------
-static void annotateGraph(ZoneGraph &graph, const std::string &rulefile) {
+static void annotateGraph(ZoneGraph &graph, const std::string &rulefile, tracking::Tracker* tracker) {
   static ZoneClassifier clf{rulefile};
 
   for (auto &node : graph.allNodes()) {
     ZoneFeatures f = node->features();
     ZoneType t = clf.classify(f);
 
+    if (tracker) {
+      auto& track = tracker->tracks.at(static_cast<int>(node->id()));
+      auto path = track.observeType(t.path());
+      if (!track.manualType.empty()) path = track.manualType;
+      if (path != t.path()) {
+        t = clf.resolve(path);
+        if (!t.info && path != "Unknown")
+          throw std::runtime_error("Unknown zone type: " + path);
+      }
+    }
     node->setType(t);
     // std::cerr << "Zone #" << node->id() << " → " << t.path() << '\n';
   }
@@ -336,7 +346,7 @@ static void annotateGraph(ZoneGraph &graph, const std::string &rulefile) {
 //--------------------------------------------------------------------------
 void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
                 cv::Mat1i zonesMat, const MapInfo &mapParams,
-                std::unordered_map<int, cv::Point> centroids) {
+                std::unordered_map<int, cv::Point> centroids, tracking::Tracker* tracker) {
   std::unordered_map<ZoneType, NodePtr> node; // для удобства соединений
 
   auto add = [&](ZoneId id, ZoneType t, cv::Point2d c, double area,
@@ -354,7 +364,7 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
       buildZoneAdjacency(zonesMat, /*use8Connectivity=*/true);
 
   // Assume map resolution is 5 cm per pixel ⇒ area per pixel = 0.05 × 0.05 m².
-  constexpr double kAreaPerPixel = 0.05 * 0.05;
+  const double kAreaPerPixel = tracker ? mapParams.resolution * mapParams.resolution : 0.05 * 0.05;
 
   auto zoneIndex = buildZoneIndex(zones);
 
@@ -407,7 +417,7 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
     return (fs::path("config") / "rules.yaml").string();
   };
 
-  annotateGraph(graphOut, locateRules());
+  annotateGraph(graphOut, locateRules(), tracker);
 
   /* ---------- DOT‑файл ----------------------------------------------- */
   std::ofstream dot("graph.dot");

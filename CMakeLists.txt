@@ -21,7 +21,19 @@ if(MAPANNOTATOR_BUILD_ROS2)
     find_package(sensor_msgs REQUIRED)
 endif()
 
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(tracker_test tests/tracker_test.cpp tracking/tracker.cpp)
+    add_test(NAME tracker COMMAND tracker_test)
+    add_executable(tracking_integration tests/tracking_integration.cpp
+        tracking/tracker.cpp tracking/snapshot.cpp tracking/geometry.cpp
+        mapgraph/zonegraph.cpp pddl/pddlgenerator.cpp)
+    target_link_libraries(tracking_integration PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME tracking_integration COMMAND tracking_integration)
+endif()
+
 set(ZONEGRAPH_SRC
+    tracking/tracker.cpp tracking/geometry.cpp tracking/snapshot.cpp
     mapgraph/zonegraph.hpp mapgraph/zonegraph.cpp
     mapgraph/zoneconfig.hpp
     mapgraph/zone_graph_dot.hpp mapgraph/zone_graph_draw.hpp

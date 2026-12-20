@@ -28,6 +28,9 @@
 #include "mapgraph/typeregistry.h"
 #include "pddl/pddlgenerator.h"
 #include "map_processing.hpp"
+#include "tracking/geometry.hpp"
+#include "tracking/enclosures.hpp"
+#include "tracking/snapshot.hpp"
 
 using namespace std::placeholders;
 
@@ -206,6 +209,8 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                        const SegmentationParams &seg_params,
                                        const std::string &start_zone,
                                        const std::string &goal_zone,
+                                       tracking::Snapshot* snapshot,
+                                       const cv::Mat1b& unknown,
                                        cv::Mat *vis_out = nullptr,
                                        std::vector<AgentZoneInfo> *agent_zones_out = nullptr,
                                        int chain_method = cv::CHAIN_APPROX_SIMPLE)
@@ -219,6 +224,8 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                                        cfg.alignmentConfig);
     if (aligned.empty())
         aligned = raw8u.clone();
+    // Full raw-raster frame; recoverEnclosures below works on the unrotated map.
+    const auto sourceMap = mapInfo;
 
     auto [rank, crop] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                 cfg.denoiseConfig,
@@ -266,12 +273,23 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
                                        {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows});
 
+    if (snapshot && alignmentAngle == 0.0 && cfg.dilateConfig.kernelSize % 2 == 1 &&
+        tracking::recoverEnclosures(raw, unknown, mapInfo.resolution,
+                                    cfg.denoiseConfig.compInMinAreaM2, seg_params.seedClearancePx,
+                                    (cfg.dilateConfig.kernelSize/2)*cfg.dilateConfig.iterations,
+                                    binaryDilated, labels, zones)) {
+        crop = {};
+        mapInfo = sourceMap;
+    }
+    if (snapshot)
+        tracking::relabel(snapshot->tracker, mapInfo, binaryDilated, zones, labels);
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
     for (const auto &z : zones)
         segmentation.setTo(z.label, z.mask);
 
     ZoneGraph graph;
-    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids);
+    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids,
+               snapshot ? &snapshot->tracker : nullptr);
 
     cv::Mat baseImage = aligned.empty() ? cv::Mat(raw.clone()) : aligned.clone();
     if (baseImage.channels() > 1)
@@ -284,10 +302,16 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
         *vis_out = vis.clone();
     }
 
-    PDDLGenerator gen(graph);
+    PDDLGenerator gen(graph, snapshot != nullptr);
 
     if (agent_zones_out) {
         *agent_zones_out = buildAgentZones(zones, graph, gen, chain_method);
+        if (snapshot) {
+            for (auto& zone : *agent_zones_out) {
+                const auto& name = snapshot->tracker.tracks.at(zone.id).name;
+                if (!name.empty()) zone.name = name;
+            }
+        }
     }
 
     std::ostringstream oss;
@@ -305,6 +329,10 @@ class MapAnnotatorNode : public rclcpp::Node
 public:
     MapAnnotatorNode() : Node("map_annotator_node")
     {
+        tracking_ = declare_parameter("tracking.enabled", false);
+        state_.path = declare_parameter("tracking.path", std::string());
+        state_.mapId = declare_parameter("tracking.map_id", std::string());
+        if (tracking_) state_.load();
         map_topic_  = this->declare_parameter("map_topic", std::string("/map"));
         pddl_topic_ = this->declare_parameter("pddl_topic", std::string("/pddl/map"));
         segmentation_topic_ = this->declare_parameter("segmentation_topic", std::string("/mapannotator/segmentation"));
@@ -418,13 +446,31 @@ private:
             RCLCPP_ERROR(this->get_logger(), "Invalid occupancy grid dimensions, data size, resolution or origin");
             return;
         }
+        if (tracking_ && last_ && last_->header.frame_id != msg->header.frame_id) {
+            RCLCPP_ERROR(get_logger(), "Map frame changed during tracking");
+            return;
+        }
+        const bool cached = tracking_ && last_ &&
+            last_->info.width == msg->info.width && last_->info.height == msg->info.height &&
+            last_->info.origin == msg->info.origin && last_->info.resolution == msg->info.resolution &&
+            last_->data == msg->data;
+        if (cached) {
+            cached_image_.header = msg->header;
+            pddl_pub_->publish(cached_pddl_);
+            segmentation_pub_->publish(cached_image_);
+            publishRcAgentZones(cached_zones_);
+            return;
+        }
         cv::Mat1b map(msg->info.height, msg->info.width);
-        cv::Mat1b unknown(map.size());
+        cv::Mat1b unknown(map.size());   // -1 cells: previews and room recovery
+        cv::Mat1b tracking_unknown;      // also weakly occupied cells, for tracked enclosures
+        if (tracking_) tracking_unknown.create(map.size());
         for (size_t y = 0; y < msg->info.height; ++y)
         {
             for (size_t x = 0; x < msg->info.width; ++x)
             {
                 int8_t v = msg->data[y * msg->info.width + x];
+                if (tracking_) tracking_unknown(msg->info.height - 1 - y, x) = (v<0 || (v>0 && v<65)) ? 255 : 0;
                 uint8_t val = (v == 0) ? 255 : 0; // treat unknown as obstacle
                 map.at<uint8_t>(msg->info.height - 1 - y, x) = val;
                 unknown.at<uint8_t>(msg->info.height - 1 - y, x) = v < 0 ? 255 : 0;
@@ -447,11 +493,22 @@ private:
 
         cv::Mat vis;
         std::vector<AgentZoneInfo> agent_zones;
-        std::string pddl = generatePddlFromMap(map, unknown, config_,
+        std::string pddl;
+        try {
+            auto candidate = state_;
+            pddl = generatePddlFromMap(map, unknown, config_,
                                               seg_params_,
-                                              start_zone_, goal_zone_, &vis,
+                                              start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, &vis,
                                               &agent_zones,
                                               chain_approx_method_);
+            if (tracking_) {
+                candidate.save();
+                state_ = std::move(candidate);
+            }
+        } catch (const std::exception& e) {
+            RCLCPP_ERROR(get_logger(), "Skipping map update: %s", e.what());
+            return;
+        }
 
         if(!isHeadlessMode())
         {
@@ -482,6 +539,12 @@ private:
         segmentation_pub_->publish(img_msg);
 
         publishRcAgentZones(agent_zones);
+        if (tracking_) {
+            last_ = msg;
+            cached_pddl_ = std::move(out);
+            cached_image_ = std::move(img_msg);
+            cached_zones_ = std::move(agent_zones);
+        }
     }
 
     void publishRcAgentZones(const std::vector<AgentZoneInfo> &zones)
@@ -507,6 +570,12 @@ private:
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pddl_pub_;
     rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr segmentation_pub_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr rc_agent_pub_;
+    bool tracking_{false};
+    tracking::Snapshot state_;
+    nav_msgs::msg::OccupancyGrid::SharedPtr last_;
+    std_msgs::msg::String cached_pddl_;
+    sensor_msgs::msg::Image cached_image_;
+    std::vector<AgentZoneInfo> cached_zones_;
     std::string map_topic_;
     std::string pddl_topic_;
     std::string segmentation_topic_;

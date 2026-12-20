@@ -1,0 +1,50 @@
+name: Zone identity corpus
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/stable-zone-identities]
+    paths: [tests/tracking_corpus.py, .github/workflows/tracking-corpus.yml, 'tracking/**']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      IPA: 986c18384ed884dadd3bc857cd0c47c13b7d4716
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: 814f26e841ce302d08a92e10caf93a0587e802b7
+          path: fixtures
+          sparse-checkout: quality
+      - uses: actions/checkout@v6
+        with:
+          repository: ipa320/ipa_coverage_planning
+          ref: 986c18384ed884dadd3bc857cd0c47c13b7d4716
+          path: upstream
+          sparse-checkout: ipa_room_segmentation/common/files/test_maps
+      - name: Prepare fixtures and disposable CLI
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libopencv-dev libyaml-cpp-dev python3-opencv python3-scipy python3-numpy
+          /usr/bin/python3 fixtures/quality/datasets.py dataset --ipa upstream --revision "$IPA"
+          mkdir "$RUNNER_TEMP/src"
+          git archive HEAD | tar x -C "$RUNNER_TEMP/src"
+          /usr/bin/python3 tests/tracking_corpus.py --instrument "$RUNNER_TEMP/src/main.cpp"
+          cmake -S "$RUNNER_TEMP/src" -B build -DMAPANNOTATOR_BUILD_ROS2=OFF -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+      - name: Replay maps through the CLI
+        run: /usr/bin/python3 tests/tracking_corpus.py --cli build/mapannotator --shard ${{ matrix.shard }} --parts 4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: identity-${{ matrix.shard }}
+          path: metrics.jsonl
+          if-no-files-found: error

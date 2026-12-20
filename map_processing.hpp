@@ -4,6 +4,7 @@
 #include <opencv2/opencv.hpp>
 #include <string>
 #include <vector>
+#include "tracking/tracker.hpp"
 #include <unordered_map>
 
 #include "mapgraph/zonegraph.hpp"
@@ -93,7 +94,8 @@ void buildGraph(mapping::ZoneGraph &graphOut,
                 std::vector<ZoneMask> zones,
                 cv::Mat1i zonesMat,
                 const MapInfo & mapParams,
-                std::unordered_map<int, cv::Point> centroids);
+                std::unordered_map<int, cv::Point> centroids,
+                tracking::Tracker* tracker = nullptr);
 
 /**
  * @brief Tint zones over the cropped base image for visualization.

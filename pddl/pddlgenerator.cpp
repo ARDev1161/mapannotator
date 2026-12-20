@@ -95,7 +95,7 @@ string PDDLGenerator::init(const string& start) const
     ostringstream oss;
     oss << "  (:init\n";
     oss << classPredicates();
-    oss << connectivity();
+    oss << connectivity(stable_);
     oss << location(start);
     oss << "  )\n";
     return oss.str();
@@ -112,6 +112,7 @@ string PDDLGenerator::goal(const string& goal) const
 /* 7. label helper ---------------------------------------------- */
 string PDDLGenerator::zoneLabel(const mapping::NodePtr& n) const
 {
+    if (stable_) return "zone_" + std::to_string(n->id());
     /* 1. берём строку "passage.doorarea" … */
     std::string label = n->type().info
                         ? n->type().info->path        // "passage.doorarea"

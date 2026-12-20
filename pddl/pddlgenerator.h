@@ -13,7 +13,7 @@
 class PDDLGenerator
 {
 public:
-    explicit PDDLGenerator(const mapping::ZoneGraph& g) : graph_(g) {}
+    explicit PDDLGenerator(const mapping::ZoneGraph& g, bool stable = false) : graph_(g), stable_(stable) {}
 
     /* ---------- problem file helpers --------------------------- */
     /** PDDL (:objects ...) block. */
@@ -46,4 +46,5 @@ public:
 
 private:
     const mapping::ZoneGraph&  graph_;
+    bool stable_;
 };
