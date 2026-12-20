@@ -82,3 +82,19 @@ install(TARGETS ${PROJECT_NAME}_cli
 
 install(DIRECTORY config
         DESTINATION share/${PROJECT_NAME})
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_unknown_preview quality/test_unknown_preview.cpp)
+    target_include_directories(test_unknown_preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_unknown_preview PRIVATE ${OpenCV_LIBS})
+    add_test(NAME unknown_preview COMMAND test_unknown_preview)
+    add_executable(test_map_geometry quality/test_map_geometry.cpp)
+    target_include_directories(test_map_geometry PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_map_geometry PRIVATE ${OpenCV_LIBS})
+    add_test(NAME map_geometry COMMAND test_map_geometry)
+    add_executable(test_closed_room_seed quality/test_closed_room_seed.cpp)
+    target_include_directories(test_closed_room_seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_closed_room_seed PRIVATE ${OpenCV_LIBS})
+    add_test(NAME closed_room_seed COMMAND test_closed_room_seed)
+endif()

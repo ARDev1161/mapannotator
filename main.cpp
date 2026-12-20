@@ -20,6 +20,10 @@
 #include "utils.hpp"
 #include "map_processing.hpp"
 #include "visualization.hpp"
+#include "unknown_preview.hpp"
+#include "map_geometry.hpp"
+#include "closed_room_seed.hpp"
+#include "disconnected_rooms.hpp"
 
 using namespace mapping;
 
@@ -137,7 +141,6 @@ int main(int argc, char** argv)
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
                                                        aligned,
                                                        segmenterConfig.alignmentConfig);
-    mapInfo.theta += alignmentAngle;
 
     if (aligned.empty())
         aligned = raw8u.clone();
@@ -148,21 +151,6 @@ int main(int argc, char** argv)
     auto [rank, cropInfo] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                     segmenterConfig.denoiseConfig,
                                                                     mapInfo.resolution);
-    {
-        // Crop shifts the origin by removed left/bottom margins; apply to mapInfo.
-        int newWidth  = aligned.cols - cropInfo.left - cropInfo.right;
-        int newHeight = aligned.rows - cropInfo.top  - cropInfo.bottom;
-        if (newWidth > 0 && newHeight > 0) {
-            double dx = cropInfo.left   * mapInfo.resolution;
-            double dy = cropInfo.bottom * mapInfo.resolution;
-            double c  = std::cos(mapInfo.theta);
-            double s  = std::sin(mapInfo.theta);
-            mapInfo.originX += dx * c - dy * s;
-            mapInfo.originY += dx * s + dy * c;
-            mapInfo.width  = rank.cols;
-            mapInfo.height = rank.rows;
-        }
-    }
     rank.convertTo(out, CV_8U, 255);
     showMatDebug("Denoised Map", out);
 
@@ -178,14 +166,40 @@ int main(int argc, char** argv)
     segParams.method = parseSegmentationMethod(method ? method : "clearance");
     segParams.resolution = mapInfo.resolution;
 
+    const auto unknown = unknown_preview::pgmMask(raw8u);
     LabelsInfo labels;
     std::vector<ZoneMask> zones;
     if (segParams.method == SegmentationParams::Method::Clearance) {
         zones = segmentByNormalizedClearance(rank, labels, segParams);
     } else {
         labels = LabelMapping::computeLabels(rank, /*invert=*/false);
-        zones = segmentByGaussianThreshold(rank, labels, segParams);
+        if (labels.centroids.empty()) {
+            // One fully observed closed room can leave no seed for the gaussian method.
+            const auto center = closed_room_seed::candidate(raw8u, unknown, rank, {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle, seedClearancePx);
+            if (center) {
+                labels.numLabels = 2;
+                labels.centroids.emplace(1, *center);
+                labels.centroidLabels = cv::Mat1i::zeros(rank.size());
+                labels.centroidLabels(*center) = 1;
+            }
+        }
+        auto detached = labels.centroids.empty()
+            ? disconnected_rooms::recover(raw8u, unknown, rank,
+                  {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
+                  mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams)
+            : std::nullopt;
+        if (detached) {
+            cropInfo = detached->crop;
+            rank = std::move(detached->rank);
+            labels = std::move(detached->labels);
+            zones = std::move(detached->zones);
+            rank.convertTo(out, CV_8U, 255);
+        } else {
+            zones = segmentByGaussianThreshold(rank, labels, segParams);
+        }
     }
+    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
+                                       {cropInfo.left, cropInfo.top, rank.cols, rank.rows});
 
     // Создание матрицы зон
     cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);
@@ -200,6 +214,8 @@ int main(int argc, char** argv)
     // Отрисовка графа связности поверх кадрированного/выравненного изображения
     cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
     mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
+    unknown_preview::restore(vis, unknown, alignmentAngle,
+                             {cropInfo.left, cropInfo.top, vis.cols, vis.rows});
 
     cv::imwrite("segmentation_overlay.png", vis);
     if(!isHeadlessMode())

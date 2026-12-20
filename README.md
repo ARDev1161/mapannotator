@@ -216,3 +216,35 @@ cmake ..
 make mapannotator_ros2
 ros2 run mapannotator mapannotator_ros2
 ```
+
+### Неизвестные области на изображении
+
+`segmentation_overlay.png` и изображение ROS `/mapannotator/segmentation`
+оставляют неизвестные клетки нейтрально-серыми (205), даже когда поверх них
+располагались заливка зоны или линии графа. Для PGM используется точное
+значение 205, для `OccupancyGrid` — исходное значение `-1`.
+После поворота маска переносится без интерполяции и смещается вместе с
+кадрированием. Повторная публикация расширившейся карты использует её новые
+наблюдения, а не накопленную маску. Это изменение только изображения:
+метки комнат, препятствия, PDDL и прежние контуры для rc_agent не меняются.
+
+
+Координаты контуров и центров после коррекции ориентации и кадрирования
+проецируются в исходную метрическую систему карты; поворот изображения
+учитывается вокруг его центра, а смещение ROI — в координатах исходной карты.
+
+
+Если после обычного поиска нет ни одного семени, допускается одно запасное
+семя для полностью измеренной прямоугольной комнаты с наблюдаемыми стенами.
+Это исключение не действует на повернутых кадрах, у неизвестной границы или
+при наличии другой измеренной свободной области за пределами кадрирования.
+
+
+### Completely observed disconnected rooms
+
+When the normal pipeline finds no room seeds, an unrotated map made
+entirely of separate rectangular rooms can recover regions outside the
+largest-contour crop. This fallback requires a measured occupied rim around
+each room and retains the existing area and clearance limits. Unknown cells
+cannot serve as supporting wall evidence. The original filter and wall
+extension rules are unchanged, and existing seeded maps take the usual path.

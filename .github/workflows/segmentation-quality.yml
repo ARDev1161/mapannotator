@@ -1,7 +1,7 @@
 name: Room segmentation quality
 on:
   push:
-    branches: [dev]
+    branches: [dev, fix/map-preview-unknown, fix/map-aligned-coordinates, fix/observed-single-room, fix/observed-disconnected-rooms, fix/empty-zone-snapshot]
   pull_request:
     branches: [dev]
   workflow_dispatch:
@@ -42,6 +42,7 @@ jobs:
         run: |
           cmake -S . -B "$RUNNER_TEMP/stock" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/stock" -j2
+          ctest --test-dir "$RUNNER_TEMP/stock" --output-on-failure
       - name: Build mask-observation copies
         run: |
           set -euo pipefail
@@ -58,9 +59,13 @@ jobs:
             cmake --build "$RUNNER_TEMP/build-$side/bin" -j2
           }
           build HEAD candidate
-          if git diff --quiet "$REFERENCE_SHA" HEAD -- . ':!quality' ':!.github/workflows/segmentation-quality.yml'; then
+          if [[ "${GITHUB_REF_NAME}" == fix/map-* || "${GITHUB_HEAD_REF:-}" == fix/map-* ]] ||
+             git diff --quiet "$REFERENCE_SHA" HEAD -- . ':!quality' ':!.github/workflows/segmentation-quality.yml'; then
             build "$REFERENCE_SHA" reference
           fi
+      - name: Verify isolated rooms survive cropping
+        if: matrix.suite == 'synthetic'
+        run: python3 quality/check_disconnected_rooms.py "$RUNNER_TEMP/build-candidate/bin/mapannotator" default.yml
       - name: Generate fixed fixtures
         env:
           SUITE: ${{ matrix.suite }}
@@ -107,3 +112,21 @@ jobs:
             dataset/ipa_import_report.json
           if-no-files-found: warn
           retention-days: 14
+
+
+  ros-preview-build:
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ROS 2 preview publisher
+        run: |
+          apt-get update
+          apt-get install -y libopencv-dev libyaml-cpp-dev
+          source /opt/ros/jazzy/setup.bash
+          cmake -S . -B /tmp/mapannotator-ros -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/mapannotator-ros --target mapannotator_ros2 test_unknown_preview test_map_geometry test_closed_room_seed -j2
+          ctest --test-dir /tmp/mapannotator-ros --output-on-failure
