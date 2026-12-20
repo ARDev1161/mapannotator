@@ -114,19 +114,20 @@ jobs:
           retention-days: 14
 
 
-  ros-preview-build:
+  ros-build:
     runs-on: ubuntu-24.04
     container: ros:jazzy-ros-base
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Build ROS 2 preview publisher
+      - name: Install ROS and map-processing dependencies
         run: |
           apt-get update
-          apt-get install -y libopencv-dev libyaml-cpp-dev
+          apt-get install -y --no-install-recommends build-essential cmake libopencv-dev libyaml-cpp-dev ros-jazzy-nav-msgs ros-jazzy-std-msgs ros-jazzy-sensor-msgs
+      - name: Build the Jazzy node and run native unit tests
+        shell: bash
+        run: |
           source /opt/ros/jazzy/setup.bash
-          cmake -S . -B /tmp/mapannotator-ros -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/mapannotator-ros --target mapannotator_ros2 test_unknown_preview test_map_geometry test_closed_room_seed -j2
-          ctest --test-dir /tmp/mapannotator-ros --output-on-failure
+          cmake -S . -B build-ros -DMAPANNOTATOR_BUILD_ROS2=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-ros -j2
+          ctest --test-dir build-ros --output-on-failure

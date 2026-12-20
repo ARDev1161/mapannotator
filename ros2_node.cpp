@@ -16,6 +16,7 @@
 #include "utils.hpp"
 #include "visualization.hpp"
 #include "unknown_preview.hpp"
+#include "map_input.hpp"
 #include "map_geometry.hpp"
 #include "closed_room_seed.hpp"
 #include "disconnected_rooms.hpp"
@@ -407,6 +408,16 @@ private:
 
     void processMap(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
     {
+        const auto &position = msg->info.origin.position;
+        const auto &orientation = msg->info.origin.orientation;
+        if (!map_input::validRaster(msg->info.width,msg->info.height,
+                                   msg->data.size(),msg->info.resolution) ||
+            !map_input::validMetadata(msg->info.resolution,position.x,position.y,0.) ||
+            !std::isfinite(orientation.x) || !std::isfinite(orientation.y) ||
+            !std::isfinite(orientation.z) || !std::isfinite(orientation.w)) {
+            RCLCPP_ERROR(this->get_logger(), "Invalid occupancy grid dimensions, data size, resolution or origin");
+            return;
+        }
         cv::Mat1b map(msg->info.height, msg->info.width);
         cv::Mat1b unknown(map.size());
         for (size_t y = 0; y < msg->info.height; ++y)
@@ -416,7 +427,7 @@ private:
                 int8_t v = msg->data[y * msg->info.width + x];
                 uint8_t val = (v == 0) ? 255 : 0; // treat unknown as obstacle
                 map.at<uint8_t>(msg->info.height - 1 - y, x) = val;
-                unknown.at<uint8_t>(msg->info.height - 1 - y, x) = (v == -1) ? 255 : 0;
+                unknown.at<uint8_t>(msg->info.height - 1 - y, x) = v < 0 ? 255 : 0;
             }
         }
 
