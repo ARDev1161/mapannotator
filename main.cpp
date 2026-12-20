@@ -18,11 +18,13 @@
 #include "config.hpp"
 #include "utils.hpp"
 #include "map_processing.hpp"
+#include "tracking/geometry.hpp"
+#include "tracking/snapshot.hpp"
 #include "visualization.hpp"
 
 using namespace mapping;
 
-int main(int argc, char** argv)
+int main(int argc, char** argv) try
 {
     if(argc < 2) {
         std::cerr << "Usage: " << argv[0] << " <map.pgm> [config.yaml]" << std::endl;
@@ -47,6 +49,17 @@ int main(int argc, char** argv)
         return 1;
     }
     std::cout << "Loaded config from: " << configFile << std::endl;
+
+    tracking::Snapshot state;
+    tracking::Snapshot* snapshot = nullptr;
+    if (auto options = config["tracking"]) {
+        if (options["enabled"].as<bool>(false)) {
+            state.mapId = options["map_id"].as<std::string>();
+            state.path = options["path"].as<std::string>();
+            state.load();
+            snapshot = &state;
+        }
+    }
 
     if (config["segmentation"])
     {
@@ -135,7 +148,8 @@ int main(int argc, char** argv)
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
                                                        aligned,
                                                        segmenterConfig.alignmentConfig);
-    mapInfo.theta += alignmentAngle;
+    if (snapshot) tracking::compensateAlignment(mapInfo, alignmentAngle);
+    else mapInfo.theta += alignmentAngle;
 
     if (aligned.empty())
         aligned = raw8u.clone();
@@ -178,6 +192,8 @@ int main(int argc, char** argv)
     auto zones = segmentByGaussianThreshold(rank, labels, segParams);
 
     // Создание матрицы зон
+    if (snapshot)
+        tracking::relabel(snapshot->tracker, mapInfo, rank, zones, labels);
     cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);
     for (const auto &z : zones) {
         segmentation.setTo(z.label, z.mask);
@@ -185,7 +201,8 @@ int main(int argc, char** argv)
 
     // Генерация графа связности зон
     ZoneGraph graph;
-    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids);
+    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids,
+               snapshot ? &snapshot->tracker : nullptr);
 
     // Отрисовка графа связности поверх кадрированного/выравненного изображения
     cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
@@ -197,7 +214,8 @@ int main(int argc, char** argv)
         cv::imshow("segmented", vis);
     }
 
-    PDDLGenerator gen(graph);
+    if (snapshot) snapshot->save();
+    PDDLGenerator gen(graph, snapshot != nullptr);
     std::cerr << "\(define \(problem PROBLEM_NAME)\n"
               << "  \(:domain DOMAIN_NAME)\n"
               << gen.objects()
@@ -218,4 +236,8 @@ int main(int argc, char** argv)
         std::cout << "Press any key to exit..." << std::endl;
         cv::waitKey(0);
     }
+}
+catch (const std::exception& e) {
+    std::cerr << "Map processing failed: " << e.what() << std::endl;
+    return 1;
 }
