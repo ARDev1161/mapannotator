@@ -886,34 +886,31 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     for (int x = 0; x < cols; ++x)
       if (int c = coreLab.at<int>(y, x)) lab(y, x) = remap[c];
 
-  // Flood the rest of `area` from the labelled cores, widest places first:
-  // fronts meet at the narrowest point between two cores.
+  // Flood the rest from the cores, widest places first: fronts meet at the
+  // narrowest point between two cores.
   static const int dx8[8] = {1, -1, 0, 0, 1, 1, -1, -1};
   static const int dy8[8] = {0, 0, 1, -1, 1, -1, 1, -1};
-  auto flood = [&](cv::Mat1i &l, const cv::Mat1b &area) {
-    struct Item { float d; int idx; int label; bool operator<(const Item &o) const { return d < o.d; } };
-    std::priority_queue<Item> pq;
-    auto pushNeighbours = [&](int y, int x, int label) {
-      for (int k = 0; k < 8; ++k) {
-        const int ny = y + dy8[k], nx = x + dx8[k];
-        if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
-        if (!area(ny, nx) || l(ny, nx)) continue;
-        pq.push({dist(ny, nx), ny * cols + nx, label});
-      }
-    };
-    for (int y = 0; y < rows; ++y)
-      for (int x = 0; x < cols; ++x)
-        if (l(y, x) && area(y, x)) pushNeighbours(y, x, l(y, x));
-    while (!pq.empty()) {
-      const Item it = pq.top();
-      pq.pop();
-      const int y = it.idx / cols, x = it.idx % cols;
-      if (l(y, x)) continue;
-      l(y, x) = it.label;
-      pushNeighbours(y, x, it.label);
+  struct Item { float d; int idx; int label; bool operator<(const Item &o) const { return d < o.d; } };
+  std::priority_queue<Item> pq;
+  auto pushNeighbours = [&](int y, int x, int label) {
+    for (int k = 0; k < 8; ++k) {
+      const int ny = y + dy8[k], nx = x + dx8[k];
+      if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
+      if (!freeMask(ny, nx) || lab(ny, nx)) continue;
+      pq.push({dist(ny, nx), ny * cols + nx, label});
     }
   };
-  flood(lab, freeMask);
+  for (int y = 0; y < rows; ++y)
+    for (int x = 0; x < cols; ++x)
+      if (lab(y, x)) pushNeighbours(y, x, lab(y, x));
+  while (!pq.empty()) {
+    const Item it = pq.top();
+    pq.pop();
+    const int y = it.idx / cols, x = it.idx % cols;
+    if (lab(y, x)) continue;
+    lab(y, x) = it.label;
+    pushNeighbours(y, x, it.label);
+  }
 
   // Free space no core reached (an isolated area): a zone of its own if big enough.
   const int minZonePx = std::max(1, static_cast<int>(std::lround(params.minZoneAreaM2 / px2)));
@@ -954,88 +951,6 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     for (const auto &[o, b] : border)
       if (b > best) { best = b; target = o; }
     lab.setTo(target, lab == smallest);
-  }
-
-  // Second pass: split big zones at their own narrowings with a larger window
-  // computed only inside the zone (the corridors cut off above no longer count).
-  if (params.splitMinAreaM2 > 0.0 && params.splitWindowM > 0.0) {
-    const int splitMinPx = static_cast<int>(std::lround(params.splitMinAreaM2 / px2));
-    const int minPartPx = static_cast<int>(std::lround(params.splitMinPartM2 / px2));
-    const int subCorePx = std::max(1, static_cast<int>(std::lround(2.0 / px2)));
-    const int splitSteps = std::max(1, static_cast<int>(std::lround(params.splitWindowM / res / 2.0)));
-    std::vector<int> big;
-    {
-      std::unordered_map<int, int> area;
-      for (int y = 0; y < rows; ++y)
-        for (int x = 0; x < cols; ++x)
-          if (int l = lab(y, x)) ++area[l];
-      for (const auto &[l, a] : area)
-        if (a >= splitMinPx) big.push_back(l);
-    }
-    for (int zid : big) {
-      const cv::Mat1b zone = lab == zid;
-      cv::Mat Wz, g;
-      dist.copyTo(Wz);
-      Wz.setTo(0.0f, zone == 0);
-      for (int i = 0; i < splitSteps; ++i) {
-        cv::dilate(Wz, g, kernel);
-        cv::max(Wz, g, Wz);
-        Wz.setTo(0.0f, zone == 0);
-      }
-      const cv::Mat1f Wzf = Wz;
-      cv::Mat1b sub(rows, cols, uchar(0));
-      for (int y = 0; y < rows; ++y)
-        for (int x = 0; x < cols; ++x)
-          if (zone(y, x) && dist(y, x) > 2.0f && Wzf(y, x) > 0.0f &&
-              dist(y, x) > params.clearanceCutRatio * Wzf(y, x))
-            sub(y, x) = 255;
-      cv::Mat sl, sst, sc;
-      const int ns = connectedComponentsWithStatsST(sub, sl, sst, sc, 8, CV_32S);
-      cv::Mat1i part(rows, cols, 0);
-      int nparts = 0;
-      for (int c = 1; c < ns; ++c) {
-        if (sst.at<int>(c, cv::CC_STAT_AREA) < subCorePx) continue;
-        ++nparts;
-        part.setTo(nparts, sl == c);
-      }
-      if (nparts < 2) continue;
-      flood(part, zone);
-      // merge parts below splitMinPartM2 into the neighbour with the longest border
-      for (;;) {
-        std::unordered_map<int, int> pa;
-        for (int y = 0; y < rows; ++y)
-          for (int x = 0; x < cols; ++x)
-            if (int q = part(y, x)) ++pa[q];
-        if (pa.size() < 2) break;
-        int smallest = 0, sa = minPartPx;
-        for (const auto &[q, a] : pa)
-          if (a < sa) { smallest = q; sa = a; }
-        if (!smallest) break;
-        std::unordered_map<int, int> border;
-        for (int y = 0; y < rows; ++y)
-          for (int x = 0; x < cols; ++x) {
-            if (part(y, x) != smallest) continue;
-            for (int k = 0; k < 4; ++k) {
-              const int ny = y + dy8[k], nx = x + dx8[k];
-              if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
-              const int o = part(ny, nx);
-              if (o && o != smallest) ++border[o];
-            }
-          }
-        int target = 0, best = 0;
-        for (const auto &[o, b] : border)
-          if (b > best) { best = b; target = o; }
-        part.setTo(target, part == smallest);
-      }
-      std::vector<int> qs;
-      for (int y = 0; y < rows; ++y)
-        for (int x = 0; x < cols; ++x)
-          if (int q = part(y, x)) qs.push_back(q);
-      std::sort(qs.begin(), qs.end());
-      qs.erase(std::unique(qs.begin(), qs.end()), qs.end());
-      for (size_t i = 1; i < qs.size(); ++i)   // the first part keeps the zone id
-        lab.setTo(++nextLabel, part == qs[i]);
-    }
   }
 
   // Compact labels, build masks and one centroid per zone (kept inside the zone).
