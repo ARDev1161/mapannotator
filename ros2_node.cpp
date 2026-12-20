@@ -16,6 +16,7 @@
 #include "visualization.hpp"
 #include "map_input.hpp"
 #include "map_geometry.hpp"
+#include "closed_room_seed.hpp"
 #include "config.hpp"
 #include "preparing/mappreprocessing.hpp"
 #include "segmentation/segmentation.hpp"
@@ -197,6 +198,7 @@ static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &z
 }
 
 static std::string generatePddlFromMap(const cv::Mat1b &raw,
+                                       const cv::Mat1b &raw_unknown,
                                        const SegmenterConfig &cfg,
                                        const SegmentationParams &seg_params,
                                        const std::string &start_zone,
@@ -225,6 +227,16 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                           cfg.dilateConfig.iterations);
 
     LabelsInfo labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
+    if (labels.centroids.empty()) {
+        const auto center = closed_room_seed::candidate(raw8u,raw_unknown,binaryDilated,
+            {crop.left,crop.top,rank.cols,rank.rows},alignmentAngle,seg_params.seedClearancePx);
+        if (center) {
+            labels.numLabels = 2;
+            labels.centroids.emplace(1, *center);
+            labels.centroidLabels = cv::Mat1i::zeros(binaryDilated.size());
+            labels.centroidLabels(*center) = 1;
+        }
+    }
     auto zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
 
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
@@ -318,6 +330,7 @@ private:
             return;
         }
         cv::Mat1b map(msg->info.height, msg->info.width);
+        cv::Mat1b raw_unknown(msg->info.height, msg->info.width);
         for (size_t y = 0; y < msg->info.height; ++y)
         {
             for (size_t x = 0; x < msg->info.width; ++x)
@@ -325,6 +338,7 @@ private:
                 int8_t v = msg->data[y * msg->info.width + x];
                 uint8_t val = (v == 0) ? 255 : 0; // treat unknown as obstacle
                 map.at<uint8_t>(msg->info.height - 1 - y, x) = val;
+                raw_unknown.at<uint8_t>(msg->info.height - 1 - y, x) = v < 0 ? 255 : 0;
             }
         }
 
@@ -344,7 +358,7 @@ private:
 
         cv::Mat vis;
         std::vector<AgentZoneInfo> agent_zones;
-        std::string pddl = generatePddlFromMap(map, config_,
+        std::string pddl = generatePddlFromMap(map, raw_unknown, config_,
                                               seg_params_,
                                               start_zone_, goal_zone_, &vis,
                                               &agent_zones,

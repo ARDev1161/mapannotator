@@ -51,3 +51,15 @@ quality scoring pending a validated room annotation. They remain in the
 IPA references are still provisional; do not optimize or claim room correctness
 from them alone. The hold applies only to reference metrics, not to the input
 map, segmentation, or the recorded prediction.
+
+## Narrow port from main
+
+CI compares native outputs against the pinned main commit for all 78 IPA
+and 32 synthetic maps. The independent comparison checks original-coordinate
+labels, aligned labels and preprocessing on both runs. The only expected mask
+change is the `single_room` synthetic fixture: one fully observed, walled
+rectangle, with no stock seed, must recover exactly its reference room.
+`port-comparison.csv` records each unchanged, recovered or regressed map.
+Input validation, crop-frame coordinates and room recovery are separate commits.
+The broader PR's crop, seed selection, Gaussian growth, merge and graph rules
+are not included. The mask gate does not measure every aspect of ROS/PDDL.

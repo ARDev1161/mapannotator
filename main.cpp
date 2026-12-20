@@ -21,6 +21,7 @@
 #include "visualization.hpp"
 #include "map_input.hpp"
 #include "map_geometry.hpp"
+#include "closed_room_seed.hpp"
 
 using namespace mapping;
 
@@ -168,6 +169,17 @@ int main(int argc, char** argv)
 
     // Получение меток
     LabelsInfo labels = LabelMapping::computeLabels(rank, /*invert=*/false);
+    if (labels.centroids.empty()) {
+        const cv::Mat1b unknown = raw8u == 205;
+        const auto center = closed_room_seed::candidate(raw8u,unknown,rank,
+            {cropInfo.left,cropInfo.top,rank.cols,rank.rows},alignmentAngle,seedClearancePx);
+        if (center) {
+            labels.numLabels = 2;
+            labels.centroids.emplace(1, *center);
+            labels.centroidLabels = cv::Mat1i::zeros(rank.size());
+            labels.centroidLabels(*center) = 1;
+        }
+    }
 
     // Этап сегментации
     auto zones = segmentByGaussianThreshold(rank, labels, segParams);
