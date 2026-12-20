@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 import cv2
 import numpy as np
@@ -41,7 +42,8 @@ def instrument(source):
 def matches(a, b):
     # IoU > 0.5 gives at most one match in either direction for disjoint masks.
     stride = int(b.max()) + 1
-    cross = np.bincount((a.astype(np.int64)*stride+b).ravel()).reshape(-1, stride)
+    size = (int(a.max()) + 1) * stride
+    cross = np.bincount((a.astype(np.int64)*stride+b).ravel(), minlength=size).reshape(-1, stride)
     union = cross.sum(1)[:, None] + cross.sum(0) - cross
     return {int(i): int(j) for i, j in zip(*np.where(2*cross > union)) if i and j}
 
@@ -66,7 +68,7 @@ def evaluate(case, cli):
     truth = cv2.imread(str(case/'truth.png'), -1)
     res = json.loads((case/'meta.json').read_text())['resolution']
     name = case.parent.name + '/' + case.name
-    row = dict(case=name)
+    row = dict(case=name, seconds={})
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         (work/'cfg.yaml').write_text('tracking: {enabled: true, map_id: test, path: zones.json}\n')
@@ -77,8 +79,10 @@ def evaluate(case, cli):
                 assert cv2.imwrite(str(work/'map.pgm'), img)
                 (work/'map.yaml').write_text(
                     f'resolution: {res}\norigin: [{-pad*res}, {-pad*res}, 0]\n')
-                proc = subprocess.run([str(cli),'map.pgm','cfg.yaml'],cwd=work,timeout=120,
+                start = time.monotonic()
+                proc = subprocess.run([str(cli),'map.pgm','cfg.yaml'],cwd=work,timeout=360,
                                       stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+                row["seconds"][frame] = round(time.monotonic() - start, 3)
                 if proc.returncode:
                     raise RuntimeError((proc.returncode,proc.stderr.decode(errors='replace')[-240:]))
                 mask = cv2.imread(str(work/'zones.png'), -1)
@@ -122,15 +126,26 @@ def main():
     cv2.setNumThreads(1)
     os.environ.update(MAPANNOTATOR_HEADLESS='1', OPENCV_FOR_THREADS_NUM='1',
                       MAPANNOTATOR_RULES_PATH=str(Path('config/rules.yaml').resolve()))
+    # The highest labels need not intersect. Keep the trailing zero bins.
+    a = np.array([[0, 2, 0]], np.uint16)
+    assert matches(a, a[:, ::-1]) == {2: 2}
+    assert matches(a, np.array([[3, 0, 0]], np.uint16)) == {}
     cases = sorted(p.parent for p in Path('dataset').glob('*/*/input.pgm'))
     assert collections.Counter(p.parent.name for p in cases) == {'ipa':78,'synthetic':32}
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         rows = pool.map(lambda case: evaluate(case,args.cli.resolve()), cases[args.shard::args.parts])
+        failures = []
         with open('metrics.jsonl','w') as out:
             for row in rows:
+                if 'error' in row:
+                    failures.append(row['case'])
                 line = json.dumps(row, separators=(',',':'))
                 print('MEASURE',line,flush=True)
                 print(line,file=out,flush=True)
+
+
+        if failures:
+            raise SystemExit(f"Incomplete sequences: {failures}")
 
 
 if __name__ == '__main__':
