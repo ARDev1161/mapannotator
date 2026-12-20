@@ -19,6 +19,7 @@
 #include "utils.hpp"
 #include "map_processing.hpp"
 #include "visualization.hpp"
+#include "map_input.hpp"
 
 using namespace mapping;
 
@@ -78,7 +79,8 @@ int main(int argc, char** argv)
             if (map_yaml["origin"]) {
                 map_origin = map_yaml["origin"].as<std::vector<double>>();
                 if(map_origin.size() < 3) {
-                    std::cerr << "Map YAML 'origin' field has insufficient elements (expected at least 3)." << std::endl;
+                    std::cerr << "Invalid map metadata: origin needs x, y and yaw" << std::endl;
+                    return 1;
                 } else {
                     std::cout << "Map origin: x = " << map_origin[0]
                               << ", y = " << map_origin[1]
@@ -95,7 +97,8 @@ int main(int argc, char** argv)
             }
             mapYamlLoaded = true;
         } catch (const std::exception &e) {
-            std::cerr << "Error loading map YAML: " << e.what() << std::endl;
+            std::cerr << "Invalid map metadata: " << e.what() << std::endl;
+            return 1;
         }
     } else {
         std::cout << "Map YAML file not found (" << mapYamlFile << "); origin remains unchanged." << std::endl;
@@ -104,6 +107,11 @@ int main(int argc, char** argv)
     // Если не удалось загрузить map.yaml, используем значения по умолчанию для origin
     if(!mapYamlLoaded || map_origin.size() < 3) {
         map_origin = {0.0, 0.0, 0.0};
+    }
+
+    if (!map_input::validMetadata(resolution,map_origin[0],map_origin[1],map_origin[2])) {
+        std::cerr << "Invalid map metadata: resolution or origin" << std::endl;
+        return 1;
     }
 
     // Загружаем карту (PGM) в оттенках серого

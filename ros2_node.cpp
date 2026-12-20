@@ -14,6 +14,7 @@
 #include <opencv2/opencv.hpp>
 #include "utils.hpp"
 #include "visualization.hpp"
+#include "map_input.hpp"
 #include "config.hpp"
 #include "preparing/mappreprocessing.hpp"
 #include "segmentation/segmentation.hpp"
@@ -321,6 +322,16 @@ public:
 private:
     void mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
     {
+        const auto &position = msg->info.origin.position;
+        const auto &orientation = msg->info.origin.orientation;
+        if (!map_input::validRaster(msg->info.width,msg->info.height,
+                                   msg->data.size(),msg->info.resolution) ||
+            !map_input::validMetadata(msg->info.resolution,position.x,position.y,0.) ||
+            !std::isfinite(orientation.x) || !std::isfinite(orientation.y) ||
+            !std::isfinite(orientation.z) || !std::isfinite(orientation.w)) {
+            RCLCPP_ERROR(this->get_logger(), "Invalid occupancy grid dimensions, data size, resolution or origin");
+            return;
+        }
         cv::Mat1b map(msg->info.height, msg->info.width);
         for (size_t y = 0; y < msg->info.height; ++y)
         {

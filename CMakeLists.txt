@@ -79,3 +79,10 @@ install(TARGETS ${PROJECT_NAME}_cli
 
 install(DIRECTORY config
         DESTINATION share/${PROJECT_NAME})
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_map_input quality/test_map_input.cpp)
+    target_include_directories(test_map_input PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME map_input COMMAND test_map_input)
+endif()
