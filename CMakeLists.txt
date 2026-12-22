@@ -104,6 +104,9 @@ install(DIRECTORY config
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(test_wall_thinning quality/test_wall_thinning.cpp)
+    target_link_libraries(test_wall_thinning PRIVATE ${OpenCV_LIBS})
+    add_test(NAME wall_thinning COMMAND test_wall_thinning)
     add_executable(test_unknown_preview quality/test_unknown_preview.cpp)
     target_include_directories(test_unknown_preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_unknown_preview PRIVATE ${OpenCV_LIBS})

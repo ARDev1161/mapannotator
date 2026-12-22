@@ -2,13 +2,11 @@
 #define ENDPOINTS_H
 
 #include <opencv2/opencv.hpp>
-#include <opencv2/ximgproc.hpp>
+#include "wall_thinning.hpp"
 
 static cv::Mat1b getSkeletonMat(const cv::Mat1b &wallMask)
 {
-    cv::Mat1b skeleton;
-    cv::ximgproc::thinning(wallMask, skeleton, cv::ximgproc::THINNING_ZHANGSUEN);
-    return skeleton;
+    return wall_thinning::frontier(wallMask);
 }
 
 /**
