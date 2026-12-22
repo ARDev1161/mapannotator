@@ -1,0 +1,133 @@
+name: Room segmentation quality
+on:
+  push:
+    branches: [dev, fix/map-preview-unknown, fix/map-aligned-coordinates, fix/observed-single-room, fix/observed-disconnected-rooms, fix/empty-zone-snapshot]
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      strict_rooms:
+        description: Fail below all per-room acceptance criteria
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  rooms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [synthetic, ipa]
+    env:
+      REFERENCE_SHA: df99339bdf48bbe2b44a4e5f82a76d6c028ff6ef
+      IPA_SHA: 986c18384ed884dadd3bc857cd0c47c13b7d4716
+      OPENBLAS_NUM_THREADS: '1'
+      OPENCV_FOR_THREADS_NUM: '1'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install native and evaluation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopencv-dev libyaml-cpp-dev python3-opencv python3-numpy python3-scipy
+      - name: Test dataset import and room metrics
+        run: python3 -m unittest discover -s quality -p 'test_*.py'
+      - name: Build stock CLI
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/stock" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/stock" -j2
+          ctest --test-dir "$RUNNER_TEMP/stock" --output-on-failure
+      - name: Build mask-observation copies
+        run: |
+          set -euo pipefail
+          build() {
+            local sha="$1" side="$2" path="$RUNNER_TEMP/build-$2/src"
+            mkdir -p "$path"
+            git archive "$sha" | tar -x -C "$path"
+            mkdir -p "$path/quality"
+            cp quality/evaluate.py quality/room_gate.py "$path/quality/"
+            python3 "$path/quality/evaluate.py" --help >/dev/null
+            python3 quality/instrument.py "$path/main.cpp" "$path/main.instrumented.cpp"
+            mv "$path/main.instrumented.cpp" "$path/main.cpp"
+            cmake -S "$path" -B "$RUNNER_TEMP/build-$side/bin" -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
+            cmake --build "$RUNNER_TEMP/build-$side/bin" -j2
+          }
+          build HEAD candidate
+          if [[ "${GITHUB_REF_NAME}" == fix/map-* || "${GITHUB_HEAD_REF:-}" == fix/map-* ]] ||
+             git diff --quiet "$REFERENCE_SHA" HEAD -- . ':!quality' ':!.github/workflows/segmentation-quality.yml'; then
+            build "$REFERENCE_SHA" reference
+          fi
+      - name: Verify isolated rooms survive cropping
+        if: matrix.suite == 'synthetic'
+        run: python3 quality/check_disconnected_rooms.py "$RUNNER_TEMP/build-candidate/bin/mapannotator" default.yml
+      - name: Generate fixed fixtures
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          if [[ "$SUITE" == ipa ]]; then
+            git init "$RUNNER_TEMP/ipa"
+            git -C "$RUNNER_TEMP/ipa" remote add origin https://github.com/ipa320/ipa_coverage_planning.git
+            git -C "$RUNNER_TEMP/ipa" fetch --depth=1 origin "$IPA_SHA"
+            git -C "$RUNNER_TEMP/ipa" sparse-checkout set ipa_room_segmentation/common/files/test_maps
+            git -C "$RUNNER_TEMP/ipa" checkout --detach FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/ipa" rev-parse HEAD)" = "$IPA_SHA"
+            python3 quality/datasets.py dataset --ipa "$RUNNER_TEMP/ipa" --revision "$IPA_SHA"
+          else
+            python3 quality/datasets.py dataset
+          fi
+      - name: Evaluate rooms and verify parity for a test-only port
+        env:
+          SUITE: ${{ matrix.suite }}
+          STRICT_ROOMS: ${{ inputs.strict_rooms || false }}
+        run: |
+          set -euo pipefail
+          count=32
+          [[ "$SUITE" != ipa ]] || count=78
+          evaluate() {
+            local side="$1" out="$2" build="$RUNNER_TEMP/build-$1"
+            python3 "$build/src/quality/evaluate.py" --binary "$build/bin/mapannotator" \
+              --dataset "$GITHUB_WORKSPACE/dataset/$SUITE" --out "$out" --timeout 180
+          }
+          evaluate candidate results
+          args=(--expect-count "$count")
+          if [[ -x "$RUNNER_TEMP/build-reference/bin/mapannotator" ]]; then
+            evaluate reference baseline
+            args+=(--reference baseline)
+          fi
+          [[ "$STRICT_ROOMS" != true ]] || args+=(--strict-rooms)
+          python3 quality/room_gate.py results "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rooms-${{ matrix.suite }}
+          path: |
+            results/
+            dataset/ipa_import_report.json
+          if-no-files-found: warn
+          retention-days: 14
+
+
+  ros-build:
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ROS and map-processing dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake libopencv-dev libyaml-cpp-dev ros-jazzy-nav-msgs ros-jazzy-std-msgs ros-jazzy-sensor-msgs
+      - name: Build the Jazzy node and run native unit tests
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cmake -S . -B build-ros -DMAPANNOTATOR_BUILD_ROS2=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-ros -j2
+          ctest --test-dir build-ros --output-on-failure

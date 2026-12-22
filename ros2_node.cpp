@@ -15,6 +15,12 @@
 #include <opencv2/opencv.hpp>
 #include "utils.hpp"
 #include "visualization.hpp"
+#include "unknown_preview.hpp"
+#include "map_input.hpp"
+#include "map_geometry.hpp"
+#include "closed_room_seed.hpp"
+#include "disconnected_rooms.hpp"
+#include "zone_filters/zone_filters.hpp"
 #include "config.hpp"
 #include "preparing/mappreprocessing.hpp"
 #include "segmentation/segmentation.hpp"
@@ -23,6 +29,9 @@
 #include "mapgraph/typeregistry.h"
 #include "pddl/pddlgenerator.h"
 #include "map_processing.hpp"
+#include "tracking/geometry.hpp"
+#include "tracking/enclosures.hpp"
+#include "tracking/snapshot.hpp"
 
 using namespace std::placeholders;
 
@@ -196,13 +205,17 @@ static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &z
 }
 
 static std::string generatePddlFromMap(const cv::Mat1b &raw,
+                                       const cv::Mat1b &raw_unknown,
                                        const SegmenterConfig &cfg,
                                        const SegmentationParams &seg_params,
                                        const std::string &start_zone,
                                        const std::string &goal_zone,
+                                       tracking::Snapshot* snapshot,
+                                       const cv::Mat1b& unknown,
                                        cv::Mat *vis_out = nullptr,
                                        std::vector<AgentZoneInfo> *agent_zones_out = nullptr,
-                                       int chain_method = cv::CHAIN_APPROX_SIMPLE)
+                                       int chain_method = cv::CHAIN_APPROX_SIMPLE,
+                                       const zone_filters::Pipeline *zoneFilters = nullptr)
 {
     cv::Mat raw8u;
     raw.convertTo(raw8u, CV_8UC1);
@@ -213,55 +226,113 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                                        cfg.alignmentConfig);
     if (aligned.empty())
         aligned = raw8u.clone();
-    mapInfo.height = aligned.rows;
-    mapInfo.width = aligned.cols;
-    mapInfo.theta += alignmentAngle;
+    // Full raw-raster frame; recoverEnclosures below works on the unrotated map.
+    const auto sourceMap = mapInfo;
 
     auto [rank, crop] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                 cfg.denoiseConfig,
                                                                 mapInfo.resolution);
-    {
-        // Account for cropping when translating pixel coords to the world frame.
-        int newWidth  = aligned.cols - crop.left - crop.right;
-        int newHeight = aligned.rows - crop.top  - crop.bottom;
-        if (newWidth > 0 && newHeight > 0) {
-            double dx = crop.left   * mapInfo.resolution;
-            double dy = crop.bottom * mapInfo.resolution;
-            double c  = std::cos(mapInfo.theta);
-            double s  = std::sin(mapInfo.theta);
-            mapInfo.originX += dx * c - dy * s;
-            mapInfo.originY += dx * s + dy * c;
-            mapInfo.width  = rank.cols;
-            mapInfo.height = rank.rows;
-        }
-    }
 
     cv::Mat1b binaryDilated = erodeBinary(rank, cfg.dilateConfig.kernelSize,
                                           cfg.dilateConfig.iterations);
 
-    LabelsInfo labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
-    auto zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
+    LabelsInfo labels;
+    std::vector<ZoneMask> zones;
+    if (seg_params.method == SegmentationParams::Method::Clearance) {
+        SegmentationParams p = seg_params;
+        p.resolution = mapInfo.resolution;
+        // The undilated map: the 1-pixel erosion above (kept for the gaussian
+        // method) shifts clearance ratios enough to split the lab hall into 4.
+        cv::Mat1b freeMap;
+        rank.convertTo(freeMap, CV_8U);
+        // Separate, fully observed rooms: the crop keeps only the largest one,
+        // so recover the others first (a no-op on ordinary maps).
+        auto detached = disconnected_rooms::recover(raw8u, raw_unknown, freeMap,
+                  {crop.left, crop.top, freeMap.cols, freeMap.rows}, alignmentAngle,
+                  mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params);
+        if (detached) {
+            crop = detached->crop;
+            binaryDilated = std::move(detached->rank);
+            labels = std::move(detached->labels);
+            zones = std::move(detached->zones);
+        } else {
+            zones = segmentByNormalizedClearance(freeMap, labels, p);
+        }
+    } else {
+        labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
+        if (labels.centroids.empty()) {
+            // One fully observed closed room can leave no seed for the gaussian method.
+            const auto center = closed_room_seed::candidate(raw8u, raw_unknown, binaryDilated, {crop.left, crop.top, rank.cols, rank.rows}, alignmentAngle, seg_params.seedClearancePx);
+            if (center) {
+                labels.numLabels = 2;
+                labels.centroids.emplace(1, *center);
+                labels.centroidLabels = cv::Mat1i::zeros(binaryDilated.size());
+                labels.centroidLabels(*center) = 1;
+            }
+        }
+        auto detached = labels.centroids.empty()
+            ? disconnected_rooms::recover(raw8u, raw_unknown, binaryDilated,
+                  {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows}, alignmentAngle,
+                  mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params)
+            : std::nullopt;
+        if (detached) {
+            crop = detached->crop;
+            binaryDilated = std::move(detached->rank);
+            labels = std::move(detached->labels);
+            zones = std::move(detached->zones);
+        } else {
+            zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
+        }
+    }
+    if (zoneFilters && !zoneFilters->empty()) {
+        const auto ctx = zone_filters::Context::fromMap(cv::Mat1b(raw8u > 0), raw_unknown, alignmentAngle,
+            {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows}, mapInfo.resolution);
+        for (const auto& r : zoneFilters->apply(zones, labels, ctx))
+            RCLCPP_INFO(rclcpp::get_logger("mapannotator"), "Zone %d removed by %s: %s",
+                        r.label, r.filter.c_str(), r.why.c_str());
+    }
+    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
+                                       {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows});
 
+    if (snapshot && alignmentAngle == 0.0 && cfg.dilateConfig.kernelSize % 2 == 1 &&
+        tracking::recoverEnclosures(raw, unknown, mapInfo.resolution,
+                                    cfg.denoiseConfig.compInMinAreaM2, seg_params.seedClearancePx,
+                                    (cfg.dilateConfig.kernelSize/2)*cfg.dilateConfig.iterations,
+                                    binaryDilated, labels, zones)) {
+        crop = {};
+        mapInfo = sourceMap;
+    }
+    if (snapshot)
+        tracking::relabel(snapshot->tracker, mapInfo, binaryDilated, zones, labels);
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
     for (const auto &z : zones)
         segmentation.setTo(z.label, z.mask);
 
     ZoneGraph graph;
-    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids);
+    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids,
+               snapshot ? &snapshot->tracker : nullptr);
 
     cv::Mat baseImage = aligned.empty() ? cv::Mat(raw.clone()) : aligned.clone();
     if (baseImage.channels() > 1)
         cv::cvtColor(baseImage, baseImage, cv::COLOR_BGR2GRAY);
     cv::Mat vis = renderZonesOverlay(zones, baseImage, crop, 0.65);
     mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
+    unknown_preview::restore(vis, raw_unknown, alignmentAngle,
+                             {crop.left, crop.top, vis.cols, vis.rows});
     if (vis_out) {
         *vis_out = vis.clone();
     }
 
-    PDDLGenerator gen(graph);
+    PDDLGenerator gen(graph, snapshot != nullptr);
 
     if (agent_zones_out) {
         *agent_zones_out = buildAgentZones(zones, graph, gen, chain_method);
+        if (snapshot) {
+            for (auto& zone : *agent_zones_out) {
+                const auto& name = snapshot->tracker.tracks.at(zone.id).name;
+                if (!name.empty()) zone.name = name;
+            }
+        }
     }
 
     std::ostringstream oss;
@@ -279,23 +350,67 @@ class MapAnnotatorNode : public rclcpp::Node
 public:
     MapAnnotatorNode() : Node("map_annotator_node")
     {
+        // Optional zone filters: zone_filters.enabled + zone_filters.<filter>.<parameter>.
+        for (const auto &name : declare_parameter("zone_filters.enabled", std::vector<std::string>{})) {
+            const auto it = zone_filters::registry().find(name);
+            if (it == zone_filters::registry().end())
+                throw std::invalid_argument("unknown zone filter '" + name + "'");
+            zone_filters::Params params;
+            for (const auto &[key, value] : it->second.defaults)
+                params[key] = declare_parameter("zone_filters." + name + "." + key, value);
+            zone_filters_.add(name, params);
+            RCLCPP_INFO(get_logger(), "Zone filter %s enabled", name.c_str());
+        }
+        tracking_ = declare_parameter("tracking.enabled", false);
+        state_.path = declare_parameter("tracking.path", std::string());
+        state_.mapId = declare_parameter("tracking.map_id", std::string());
+        if (tracking_) state_.load();
         map_topic_  = this->declare_parameter("map_topic", std::string("/map"));
         pddl_topic_ = this->declare_parameter("pddl_topic", std::string("/pddl/map"));
         segmentation_topic_ = this->declare_parameter("segmentation_topic", std::string("/mapannotator/segmentation"));
         rc_agent_topic_ = this->declare_parameter("rc_agent_topic", std::string("/mapannotator/rc_agent_zones"));
+        if (tracking_) {
+            rename_sub_ = create_subscription<std_msgs::msg::String>(
+                rc_agent_topic_ + "/rename", 10,
+                [this](std_msgs::msg::String::SharedPtr msg) { renameZone(msg->data); });
+        }
 
+        // Same defaults as the CLI (config.hpp): with 0 m2 every speck of SLAM
+        // noise stays an obstacle inside the rooms and splits them.
         config_.denoiseConfig.rankBinaryThreshold =
-            this->declare_parameter("denoise.rank_binary_threshold", 0.2);
+            this->declare_parameter("denoise.rank_binary_threshold",
+                                    config_.denoiseConfig.rankBinaryThreshold);
         config_.denoiseConfig.compOutMinAreaM2 =
-            this->declare_parameter("denoise.comp_out_min_area_m2", 0.0);
+            this->declare_parameter("denoise.comp_out_min_area_m2",
+                                    config_.denoiseConfig.compOutMinAreaM2);
         config_.denoiseConfig.compInMinAreaM2 =
-            this->declare_parameter("denoise.comp_in_min_area_m2", 0.0);
+            this->declare_parameter("denoise.comp_in_min_area_m2",
+                                    config_.denoiseConfig.compInMinAreaM2);
         config_.dilateConfig.kernelSize =
             this->declare_parameter("dilate.kernel_size", 3);
         config_.dilateConfig.iterations =
             this->declare_parameter("dilate.iterations", 1);
+        // Off by default: the clearance segmentation is rotation invariant, and
+        // with alignment on the zones come out rotated/shifted in the world frame.
         config_.alignmentConfig.enable =
-            this->declare_parameter("alignment.enable", true);
+            this->declare_parameter("alignment.enable", false);
+
+        seg_params_.method = parseSegmentationMethod(
+            this->declare_parameter("segmentation.method", std::string("clearance")));
+        seg_params_.clearanceCutRatio =
+            this->declare_parameter("segmentation.clearance_cut_ratio", 0.6);
+        seg_params_.clearanceWindowM =
+            this->declare_parameter("segmentation.clearance_window_m", 1.5);
+        seg_params_.minCoreAreaM2 =
+            this->declare_parameter("segmentation.min_core_area_m2", 0.4);
+        seg_params_.minZoneAreaM2 =
+            this->declare_parameter("segmentation.min_zone_area_m2", 1.0);
+        seg_params_.splitMinAreaM2 =
+            this->declare_parameter("segmentation.split_min_area_m2", 30.0);
+        seg_params_.splitWindowM =
+            this->declare_parameter("segmentation.split_window_m", 3.5);
+        seg_params_.splitMinPartM2 =
+            this->declare_parameter("segmentation.split_min_part_m2", 10.0);
 
         seg_params_.maxIter = this->declare_parameter("segmentation.max_iter", 50);
         seg_params_.sigmaStep = this->declare_parameter("segmentation.sigma_step", 0.5);
@@ -327,7 +442,9 @@ public:
                 std::chrono::duration<double>(min_period_s_),
                 std::bind(&MapAnnotatorNode::processPendingMap, this));
         }
-        pddl_pub_ = this->create_publisher<std_msgs::msg::String>(pddl_topic_, 10);
+        // Latched like the zones: a planner that starts later still gets the last map PDDL.
+        pddl_pub_ = this->create_publisher<std_msgs::msg::String>(
+            pddl_topic_, rclcpp::QoS(1).reliable().transient_local());
         segmentation_pub_ = this->create_publisher<sensor_msgs::msg::Image>(segmentation_topic_, 10);
         // Latched so an rc_agent that starts later still receives the last zones.
         rc_agent_pub_ = this->create_publisher<std_msgs::msg::String>(
@@ -358,14 +475,44 @@ private:
 
     void processMap(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
     {
+        const auto &position = msg->info.origin.position;
+        const auto &orientation = msg->info.origin.orientation;
+        if (!map_input::validRaster(msg->info.width,msg->info.height,
+                                   msg->data.size(),msg->info.resolution) ||
+            !map_input::validMetadata(msg->info.resolution,position.x,position.y,0.) ||
+            !std::isfinite(orientation.x) || !std::isfinite(orientation.y) ||
+            !std::isfinite(orientation.z) || !std::isfinite(orientation.w)) {
+            RCLCPP_ERROR(this->get_logger(), "Invalid occupancy grid dimensions, data size, resolution or origin");
+            return;
+        }
+        if (tracking_ && last_ && last_->header.frame_id != msg->header.frame_id) {
+            RCLCPP_ERROR(get_logger(), "Map frame changed during tracking");
+            return;
+        }
+        const bool cached = tracking_ && last_ &&
+            last_->info.width == msg->info.width && last_->info.height == msg->info.height &&
+            last_->info.origin == msg->info.origin && last_->info.resolution == msg->info.resolution &&
+            last_->data == msg->data;
+        if (cached) {
+            cached_image_.header = msg->header;
+            pddl_pub_->publish(cached_pddl_);
+            segmentation_pub_->publish(cached_image_);
+            publishRcAgentZones(cached_zones_);
+            return;
+        }
         cv::Mat1b map(msg->info.height, msg->info.width);
+        cv::Mat1b unknown(map.size());   // -1 cells: previews and room recovery
+        cv::Mat1b tracking_unknown;      // also weakly occupied cells, for tracked enclosures
+        if (tracking_) tracking_unknown.create(map.size());
         for (size_t y = 0; y < msg->info.height; ++y)
         {
             for (size_t x = 0; x < msg->info.width; ++x)
             {
                 int8_t v = msg->data[y * msg->info.width + x];
+                if (tracking_) tracking_unknown(msg->info.height - 1 - y, x) = (v<0 || (v>0 && v<65)) ? 255 : 0;
                 uint8_t val = (v == 0) ? 255 : 0; // treat unknown as obstacle
                 map.at<uint8_t>(msg->info.height - 1 - y, x) = val;
+                unknown.at<uint8_t>(msg->info.height - 1 - y, x) = v < 0 ? 255 : 0;
             }
         }
 
@@ -385,11 +532,22 @@ private:
 
         cv::Mat vis;
         std::vector<AgentZoneInfo> agent_zones;
-        std::string pddl = generatePddlFromMap(map, config_,
+        std::string pddl;
+        try {
+            auto candidate = state_;
+            pddl = generatePddlFromMap(map, unknown, config_,
                                               seg_params_,
-                                              start_zone_, goal_zone_, &vis,
+                                              start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, &vis,
                                               &agent_zones,
-                                              chain_approx_method_);
+                                              chain_approx_method_, &zone_filters_);
+            if (tracking_) {
+                candidate.save();
+                state_ = std::move(candidate);
+            }
+        } catch (const std::exception& e) {
+            RCLCPP_ERROR(get_logger(), "Skipping map update: %s", e.what());
+            return;
+        }
 
         if(!isHeadlessMode())
         {
@@ -420,10 +578,46 @@ private:
         segmentation_pub_->publish(img_msg);
 
         publishRcAgentZones(agent_zones);
+        if (tracking_) {
+            last_ = msg;
+            cached_pddl_ = std::move(out);
+            cached_image_ = std::move(img_msg);
+            cached_zones_ = std::move(agent_zones);
+        }
+    }
+
+    rclcpp::Subscription<std_msgs::msg::String>::SharedPtr rename_sub_;
+
+    // Serialized with map updates by the node's default callback group.
+    void renameZone(const std::string& data)
+    {
+        std::istringstream input(data);
+        std::string id, expected, name;
+        if (!std::getline(input, id) || !std::getline(input, expected) ||
+            !std::getline(input, name) || !input.eof() || name.empty() || name.size() > 128 ||
+            name.find_first_not_of(" ") == std::string::npos ||
+            std::any_of(name.begin(), name.end(), [](unsigned char c){return c < 32 || c == 127;}))
+            return;
+        auto it = std::find_if(cached_zones_.begin(), cached_zones_.end(),
+            [&](const AgentZoneInfo& z){return std::to_string(z.id) == id && z.name == expected;});
+        if (it == cached_zones_.end() || !it->id || state_.path.empty()) return;
+        for (const auto& zone : cached_zones_)
+            if (zone.id != it->id && zone.name == name) return;
+        try {
+            auto candidate = state_;
+            candidate.tracker.tracks.at(it->id).name = name;
+            candidate.save();
+            state_ = std::move(candidate);
+            it->name = name;
+            publishRcAgentZones(cached_zones_);
+        } catch (const std::exception& e) {
+            RCLCPP_ERROR(get_logger(), "Zone rename failed: %s", e.what());
+        }
     }
 
     void publishRcAgentZones(const std::vector<AgentZoneInfo> &zones)
     {
+        // Empty results replace old zones; silence would leave them visible.
         if (!rc_agent_pub_)
             return;
         if (zones.empty())
@@ -444,6 +638,13 @@ private:
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pddl_pub_;
     rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr segmentation_pub_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr rc_agent_pub_;
+    bool tracking_{false};
+    zone_filters::Pipeline zone_filters_;
+    tracking::Snapshot state_;
+    nav_msgs::msg::OccupancyGrid::SharedPtr last_;
+    std_msgs::msg::String cached_pddl_;
+    sensor_msgs::msg::Image cached_image_;
+    std::vector<AgentZoneInfo> cached_zones_;
     std::string map_topic_;
     std::string pddl_topic_;
     std::string segmentation_topic_;

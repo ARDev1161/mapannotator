@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -18,11 +19,20 @@
 #include "config.hpp"
 #include "utils.hpp"
 #include "map_processing.hpp"
+#include "tracking/geometry.hpp"
+#include "tracking/enclosures.hpp"
+#include "tracking/snapshot.hpp"
 #include "visualization.hpp"
+#include "unknown_preview.hpp"
+#include "map_input.hpp"
+#include "map_geometry.hpp"
+#include "closed_room_seed.hpp"
+#include "disconnected_rooms.hpp"
+#include "zone_filters/zone_filters.hpp"
 
 using namespace mapping;
 
-int main(int argc, char** argv)
+int main(int argc, char** argv) try
 {
     if(argc < 2) {
         std::cerr << "Usage: " << argv[0] << " <map.pgm> [config.yaml]" << std::endl;
@@ -47,6 +57,19 @@ int main(int argc, char** argv)
         return 1;
     }
     std::cout << "Loaded config from: " << configFile << std::endl;
+
+    tracking::Snapshot state;
+    tracking::Snapshot* snapshot = nullptr;
+    if (auto options = config["tracking"]) {
+        if (options["enabled"].as<bool>(false)) {
+            state.mapId = options["map_id"].as<std::string>();
+            state.path = options["path"].as<std::string>();
+            state.load();
+            snapshot = &state;
+        }
+    }
+    // Optional zone filters (config: zone_filters: {enabled: [...], <filter>: {...}}).
+    const auto zoneFilters = zone_filters::Pipeline::fromYaml(config["zone_filters"]);
 
     if (config["segmentation"])
     {
@@ -78,7 +101,8 @@ int main(int argc, char** argv)
             if (map_yaml["origin"]) {
                 map_origin = map_yaml["origin"].as<std::vector<double>>();
                 if(map_origin.size() < 3) {
-                    std::cerr << "Map YAML 'origin' field has insufficient elements (expected at least 3)." << std::endl;
+                    std::cerr << "Invalid map metadata: origin needs x, y and yaw" << std::endl;
+                    return 1;
                 } else {
                     std::cout << "Map origin: x = " << map_origin[0]
                               << ", y = " << map_origin[1]
@@ -95,7 +119,8 @@ int main(int argc, char** argv)
             }
             mapYamlLoaded = true;
         } catch (const std::exception &e) {
-            std::cerr << "Error loading map YAML: " << e.what() << std::endl;
+            std::cerr << "Invalid map metadata: " << e.what() << std::endl;
+            return 1;
         }
     } else {
         std::cout << "Map YAML file not found (" << mapYamlFile << "); origin remains unchanged." << std::endl;
@@ -104,6 +129,11 @@ int main(int argc, char** argv)
     // Если не удалось загрузить map.yaml, используем значения по умолчанию для origin
     if(!mapYamlLoaded || map_origin.size() < 3) {
         map_origin = {0.0, 0.0, 0.0};
+    }
+
+    if (!map_input::validMetadata(resolution,map_origin[0],map_origin[1],map_origin[2])) {
+        std::cerr << "Invalid map metadata: resolution or origin" << std::endl;
+        return 1;
     }
 
     // Загружаем карту (PGM) в оттенках серого
@@ -132,10 +162,12 @@ int main(int argc, char** argv)
 
     // выравнивание карты(поворот)
     cv::Mat aligned;
+    if (std::getenv("MAPANNOTATOR_NO_ALIGN")) segmenterConfig.alignmentConfig.enable = false;
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
                                                        aligned,
                                                        segmenterConfig.alignmentConfig);
-    mapInfo.theta += alignmentAngle;
+    // Full raw-raster frame; recoverEnclosures below works on the unrotated map.
+    const auto sourceMap = mapInfo;
 
     if (aligned.empty())
         aligned = raw8u.clone();
@@ -146,21 +178,6 @@ int main(int argc, char** argv)
     auto [rank, cropInfo] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                     segmenterConfig.denoiseConfig,
                                                                     mapInfo.resolution);
-    {
-        // Crop shifts the origin by removed left/bottom margins; apply to mapInfo.
-        int newWidth  = aligned.cols - cropInfo.left - cropInfo.right;
-        int newHeight = aligned.rows - cropInfo.top  - cropInfo.bottom;
-        if (newWidth > 0 && newHeight > 0) {
-            double dx = cropInfo.left   * mapInfo.resolution;
-            double dy = cropInfo.bottom * mapInfo.resolution;
-            double c  = std::cos(mapInfo.theta);
-            double s  = std::sin(mapInfo.theta);
-            mapInfo.originX += dx * c - dy * s;
-            mapInfo.originY += dx * s + dy * c;
-            mapInfo.width  = rank.cols;
-            mapInfo.height = rank.rows;
-        }
-    }
     rank.convertTo(out, CV_8U, 255);
     showMatDebug("Denoised Map", out);
 
@@ -171,13 +188,76 @@ int main(int argc, char** argv)
     segParams.threshold = 0.5;
     segParams.seedClearancePx = seedClearancePx;
 
-    // Получение меток
-    LabelsInfo labels = LabelMapping::computeLabels(rank, /*invert=*/false);
+    // MAPANNOTATOR_METHOD=gaussian selects the original seed/erosion method.
+    const char *method = std::getenv("MAPANNOTATOR_METHOD");
+    segParams.method = parseSegmentationMethod(method ? method : "clearance");
+    segParams.resolution = mapInfo.resolution;
 
-    // Этап сегментации
-    auto zones = segmentByGaussianThreshold(rank, labels, segParams);
+    const auto unknown = unknown_preview::pgmMask(raw8u);
+    LabelsInfo labels;
+    std::vector<ZoneMask> zones;
+    if (segParams.method == SegmentationParams::Method::Clearance) {
+        // Separate, fully observed rooms: the crop keeps only the largest one,
+        // so recover the others first (a no-op on ordinary maps).
+        auto detached = disconnected_rooms::recover(raw8u, unknown, rank,
+                  {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
+                  mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams);
+        if (detached) {
+            cropInfo = detached->crop;
+            rank = std::move(detached->rank);
+            labels = std::move(detached->labels);
+            zones = std::move(detached->zones);
+            rank.convertTo(out, CV_8U, 255);
+        } else {
+            zones = segmentByNormalizedClearance(rank, labels, segParams);
+        }
+    } else {
+        labels = LabelMapping::computeLabels(rank, /*invert=*/false);
+        if (labels.centroids.empty()) {
+            // One fully observed closed room can leave no seed for the gaussian method.
+            const auto center = closed_room_seed::candidate(raw8u, unknown, rank, {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle, seedClearancePx);
+            if (center) {
+                labels.numLabels = 2;
+                labels.centroids.emplace(1, *center);
+                labels.centroidLabels = cv::Mat1i::zeros(rank.size());
+                labels.centroidLabels(*center) = 1;
+            }
+        }
+        auto detached = labels.centroids.empty()
+            ? disconnected_rooms::recover(raw8u, unknown, rank,
+                  {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
+                  mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams)
+            : std::nullopt;
+        if (detached) {
+            cropInfo = detached->crop;
+            rank = std::move(detached->rank);
+            labels = std::move(detached->labels);
+            zones = std::move(detached->zones);
+            rank.convertTo(out, CV_8U, 255);
+        } else {
+            zones = segmentByGaussianThreshold(rank, labels, segParams);
+        }
+    }
+    if (!zoneFilters.empty()) {
+        const auto ctx = zone_filters::Context::fromMap(cv::Mat1b(raw8u >= 250), unknown, alignmentAngle,
+            {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, mapInfo.resolution);
+        for (const auto& r : zoneFilters.apply(zones, labels, ctx))
+            std::cout << "[info] zone " << r.label << " removed by " << r.filter << ": " << r.why << std::endl;
+    }
+    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
+                                       {cropInfo.left, cropInfo.top, rank.cols, rank.rows});
+
+    if (snapshot && alignmentAngle == 0.0 &&
+        tracking::recoverEnclosures(raw, (raw > 65) & (raw < 250), mapInfo.resolution,
+                                    segmenterConfig.denoiseConfig.compInMinAreaM2,
+                                    seedClearancePx, 0, rank, labels, zones)) {
+        cropInfo = {};
+        mapInfo = sourceMap;
+    }
 
     // Создание матрицы зон
+    if (snapshot)
+        tracking::relabel(snapshot->tracker, mapInfo, rank, zones, labels);
     cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);
     for (const auto &z : zones) {
         segmentation.setTo(z.label, z.mask);
@@ -185,11 +265,14 @@ int main(int argc, char** argv)
 
     // Генерация графа связности зон
     ZoneGraph graph;
-    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids);
+    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids,
+               snapshot ? &snapshot->tracker : nullptr);
 
     // Отрисовка графа связности поверх кадрированного/выравненного изображения
     cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
     mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
+    unknown_preview::restore(vis, unknown, alignmentAngle,
+                             {cropInfo.left, cropInfo.top, vis.cols, vis.rows});
 
     cv::imwrite("segmentation_overlay.png", vis);
     if(!isHeadlessMode())
@@ -197,7 +280,8 @@ int main(int argc, char** argv)
         cv::imshow("segmented", vis);
     }
 
-    PDDLGenerator gen(graph);
+    if (snapshot) snapshot->save();
+    PDDLGenerator gen(graph, snapshot != nullptr);
     std::cerr << "\(define \(problem PROBLEM_NAME)\n"
               << "  \(:domain DOMAIN_NAME)\n"
               << gen.objects()
@@ -218,4 +302,8 @@ int main(int argc, char** argv)
         std::cout << "Press any key to exit..." << std::endl;
         cv::waitKey(0);
     }
+}
+catch (const std::exception& e) {
+    std::cerr << "Map processing failed: " << e.what() << std::endl;
+    return 1;
 }

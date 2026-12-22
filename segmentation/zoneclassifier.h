@@ -26,6 +26,9 @@ public:
 
     /** Classify one zone, given its pre-computed geometric features. */
     ZoneType classify(const ZoneFeatures& z);
+    ZoneType resolve(const std::string& path) const {
+        return ZoneType{registry_->get(path)};
+    }
 
 private:
     //------------------------------------------------------------------

@@ -21,7 +21,19 @@ if(MAPANNOTATOR_BUILD_ROS2)
     find_package(sensor_msgs REQUIRED)
 endif()
 
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(tracker_test tests/tracker_test.cpp tracking/tracker.cpp)
+    add_test(NAME tracker COMMAND tracker_test)
+    add_executable(tracking_integration tests/tracking_integration.cpp
+        tracking/tracker.cpp tracking/snapshot.cpp tracking/geometry.cpp
+        mapgraph/zonegraph.cpp pddl/pddlgenerator.cpp)
+    target_link_libraries(tracking_integration PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME tracking_integration COMMAND tracking_integration)
+endif()
+
 set(ZONEGRAPH_SRC
+    tracking/tracker.cpp tracking/geometry.cpp tracking/snapshot.cpp
     mapgraph/zonegraph.hpp mapgraph/zonegraph.cpp
     mapgraph/zoneconfig.hpp
     mapgraph/zone_graph_dot.hpp mapgraph/zone_graph_draw.hpp
@@ -43,11 +55,17 @@ set(PDDL_SRC
     pddl/pddlgenerator.h pddl/pddlgenerator.cpp
 )
 
+# Optional post-segmentation zone filters (off unless configured).
+set(ZONE_FILTERS_SRC
+    zone_filters/zone_filters.hpp zone_filters/zone_filters.cpp
+)
+
 add_executable(${PROJECT_NAME}_cli main.cpp
                                ${ZONEGRAPH_SRC}
                                ${PREPARING_SRC}
                                ${SEGMENTATION_SRC}
                                ${PDDL_SRC}
+                               ${ZONE_FILTERS_SRC}
                                map_processing.cpp
                                utils.hpp config.hpp)
 
@@ -60,6 +78,7 @@ if(MAPANNOTATOR_BUILD_ROS2)
                                    ${PREPARING_SRC}
                                    ${SEGMENTATION_SRC}
                                    ${PDDL_SRC}
+                                   ${ZONE_FILTERS_SRC}
                                    map_processing.cpp
                                    utils.hpp config.hpp)
     target_link_libraries(${PROJECT_NAME}_ros2
@@ -82,3 +101,29 @@ install(TARGETS ${PROJECT_NAME}_cli
 
 install(DIRECTORY config
         DESTINATION share/${PROJECT_NAME})
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_wall_thinning quality/test_wall_thinning.cpp)
+    target_link_libraries(test_wall_thinning PRIVATE ${OpenCV_LIBS})
+    add_test(NAME wall_thinning COMMAND test_wall_thinning)
+    add_executable(test_unknown_preview quality/test_unknown_preview.cpp)
+    target_include_directories(test_unknown_preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_unknown_preview PRIVATE ${OpenCV_LIBS})
+    add_test(NAME unknown_preview COMMAND test_unknown_preview)
+    add_executable(test_map_input quality/test_map_input.cpp)
+    target_include_directories(test_map_input PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME map_input COMMAND test_map_input)
+    add_executable(test_map_geometry quality/test_map_geometry.cpp)
+    target_include_directories(test_map_geometry PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_map_geometry PRIVATE ${OpenCV_LIBS})
+    add_test(NAME map_geometry COMMAND test_map_geometry)
+    add_executable(test_closed_room_seed quality/test_closed_room_seed.cpp)
+    target_include_directories(test_closed_room_seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_closed_room_seed PRIVATE ${OpenCV_LIBS})
+    add_test(NAME closed_room_seed COMMAND test_closed_room_seed)
+    add_executable(test_zone_filters quality/test_zone_filters.cpp zone_filters/zone_filters.cpp)
+    target_include_directories(test_zone_filters PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_zone_filters PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME zone_filters COMMAND test_zone_filters)
+endif()
