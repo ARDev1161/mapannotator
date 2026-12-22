@@ -369,6 +369,11 @@ public:
         pddl_topic_ = this->declare_parameter("pddl_topic", std::string("/pddl/map"));
         segmentation_topic_ = this->declare_parameter("segmentation_topic", std::string("/mapannotator/segmentation"));
         rc_agent_topic_ = this->declare_parameter("rc_agent_topic", std::string("/mapannotator/rc_agent_zones"));
+        if (tracking_) {
+            rename_sub_ = create_subscription<std_msgs::msg::String>(
+                rc_agent_topic_ + "/rename", 10,
+                [this](std_msgs::msg::String::SharedPtr msg) { renameZone(msg->data); });
+        }
 
         // Same defaults as the CLI (config.hpp): with 0 m2 every speck of SLAM
         // noise stays an obstacle inside the rooms and splits them.
@@ -578,6 +583,35 @@ private:
             cached_pddl_ = std::move(out);
             cached_image_ = std::move(img_msg);
             cached_zones_ = std::move(agent_zones);
+        }
+    }
+
+    rclcpp::Subscription<std_msgs::msg::String>::SharedPtr rename_sub_;
+
+    // Serialized with map updates by the node's default callback group.
+    void renameZone(const std::string& data)
+    {
+        std::istringstream input(data);
+        std::string id, expected, name;
+        if (!std::getline(input, id) || !std::getline(input, expected) ||
+            !std::getline(input, name) || !input.eof() || name.empty() || name.size() > 128 ||
+            name.find_first_not_of(" ") == std::string::npos ||
+            std::any_of(name.begin(), name.end(), [](unsigned char c){return c < 32 || c == 127;}))
+            return;
+        auto it = std::find_if(cached_zones_.begin(), cached_zones_.end(),
+            [&](const AgentZoneInfo& z){return std::to_string(z.id) == id && z.name == expected;});
+        if (it == cached_zones_.end() || !it->id || state_.path.empty()) return;
+        for (const auto& zone : cached_zones_)
+            if (zone.id != it->id && zone.name == name) return;
+        try {
+            auto candidate = state_;
+            candidate.tracker.tracks.at(it->id).name = name;
+            candidate.save();
+            state_ = std::move(candidate);
+            it->name = name;
+            publishRcAgentZones(cached_zones_);
+        } catch (const std::exception& e) {
+            RCLCPP_ERROR(get_logger(), "Zone rename failed: %s", e.what());
         }
     }
 
