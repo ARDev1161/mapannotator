@@ -40,7 +40,7 @@
     struct DenoiseConfig {
         double binaryForCropThreshold = 0.2; ///< threshold for cropping mask
         double binaryThreshold = 0.2;        ///< threshold for noise removal
-        double compOutMinAreaM2 = 1.0;       ///< minimal size of outer components (m^2)
+        double compOutMinAreaM2 = 1.0;       ///< obstacle area threshold (m^2); structural geometry may be retained
         double compInMinAreaM2 = 1.0;        ///< minimal size of inner components (m^2)
         double rankBinaryThreshold = 0.9;    ///< final binarisation threshold
     };

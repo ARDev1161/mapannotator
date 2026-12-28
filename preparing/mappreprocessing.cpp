@@ -426,8 +426,55 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     int compOutMinSizePx = toPixels(config.compOutMinAreaM2);
     int compInMinSizePx = toPixels(config.compInMinAreaM2);
 
-    // Удаляем маленькие компоненты (снаружи).
+    // Area filtering acts on a segmentation-only mask. Cropping can sever
+    // small fragments from a large observed wall, so retain their provenance.
+    const cv::Mat originalCropObstacles = compOutMinSizePx > 0 ? rank.clone() : cv::Mat();
     rank = Segmentation::removeSmallConnectedComponents(rank, "fixed", compOutMinSizePx, 4, false);
+    if (compOutMinSizePx > 0 && (cropInfo.left || cropInfo.right || cropInfo.top || cropInfo.bottom)) {
+        cv::Mat observedOccupied;
+        cv::compare(raw, 190, observedOccupied, cv::CMP_LE);
+        const cv::Mat fullLarge = Segmentation::removeSmallConnectedComponents(
+            observedOccupied, "fixed", compOutMinSizePx, 4, false);
+        const cv::Rect roi(cropInfo.left, cropInfo.top, rank.cols, rank.rows);
+        cv::Mat supported;
+        cv::bitwise_and(fullLarge(roi), originalCropObstacles, supported);
+        cv::bitwise_or(rank, supported, rank);
+    }
+
+    // Retain long, thin observed partitions even if their area is below the
+    // furniture threshold. Use local thickness rather than bounding-box
+    // aspect ratio so bent partitions can also survive. Identically shaped
+    // furniture is ambiguous; this is a structural geometry heuristic.
+    if (compOutMinSizePx > 0) {
+        cv::Mat labels, stats, centroids;
+        const int n = cv::connectedComponentsWithStats(originalCropObstacles, labels, stats, centroids, 4, CV_32S);
+        const double minSpanPx = std::sqrt(config.compOutMinAreaM2) / mapResolution;
+        const cv::Rect crop(cropInfo.left, cropInfo.top, rank.cols, rank.rows);
+        const cv::Mat observed = raw(crop) <= 190;
+        for (int i = 1; i < n; ++i) {
+            const int a = stats.at<int>(i, cv::CC_STAT_AREA);
+            if (a >= compOutMinSizePx) continue;
+            const cv::Rect box(stats.at<int>(i, cv::CC_STAT_LEFT), stats.at<int>(i, cv::CC_STAT_TOP),
+                               stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT));
+            if (std::hypot(box.width, box.height) < minSpanPx) continue;
+            const cv::Mat component = labels(box) == i;
+            if (cv::countNonZero(component & rank(box)) != 0) continue;
+            if (cv::countNonZero(component & observed(box)) != a) continue;
+            std::vector<cv::Point> points;
+            cv::findNonZero(component, points);
+            const auto size = cv::minAreaRect(points).size;
+            const double span = std::max(size.width, size.height) + 1.0;
+            if (span < minSpanPx) continue;
+            cv::Mat padded;
+            cv::copyMakeBorder(component, padded, 1, 1, 1, 1, cv::BORDER_CONSTANT, 0);
+            cv::Mat distance;
+            cv::distanceTransform(padded, distance, cv::DIST_L2, cv::DIST_MASK_PRECISE);
+            double maxD;
+            cv::minMaxLoc(distance, nullptr, &maxD);
+            // Four times local thickness (twice the interior EDT radius).
+            if (span >= 8.0 * maxD) rank(box).setTo(255, component);
+        }
+    }
     // Инвертируем снова.
     rank = makeInvert(rank);
     // Удаляем маленькие компоненты (внутри).
