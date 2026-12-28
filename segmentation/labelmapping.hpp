@@ -16,10 +16,6 @@ struct LabelsInfo {
     int                                numLabels;        ///< number of labels including background
 };
 
-/** Binary mask of a single labelled zone. */
-struct ZoneMask {
-    int      label;   ///< zone id (≥1)
-    cv::Mat1b mask;   ///< 255 inside, 0 outside (same size as free map)
-};
+#include "zone_runs.hpp"
 
 #endif // LABELMAPPING_H

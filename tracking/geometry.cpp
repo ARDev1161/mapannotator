@@ -29,9 +29,9 @@ void relabel(Tracker& tracker, const MapInfo& map, const cv::Mat1b& freeSpace,
     for (const auto& z : zones) {
         auto& shape = observations[z.label];
         std::vector<Peak> candidates;
-        std::vector<cv::Point> points;
-        cv::findNonZero(z.mask, points);
-        for (auto pt : points) {
+        for (const auto &run : z.runs())
+          for (int x = run.x0; x < run.x1; ++x) {
+            const cv::Point pt(x, run.y);
             const auto world = pixelToWorld(pt,map);
             if (!(std::abs(world.x) < 3e8 && std::abs(world.y) < 3e8))
                 throw std::runtime_error("zone coordinate outside grid range");

@@ -2,6 +2,7 @@
 // corridor and a gap the robot does not fit in.
 #include <iostream>
 #include <set>
+#include <random>
 #include <stdexcept>
 
 #include <opencv2/imgproc.hpp>
@@ -23,8 +24,9 @@ struct Fixture {
 
 ZoneMask zone(int label, const cv::Rect &r, cv::Size size)
 {
-    ZoneMask z{label, cv::Mat1b::zeros(size)};
-    z.mask(r).setTo(255);
+    ZoneMask z{label, size};
+    for (int y = r.y; y < r.br().y; ++y) z.append(y, r.x, r.br().x);
+    z.finish();
     return z;
 }
 
@@ -51,8 +53,7 @@ Fixture make()
     f.labels.numLabels = 5;
     f.labels.centroidLabels = cv::Mat1i::zeros(size);
     for (const auto &z : f.zones) {
-        cv::Moments m = cv::moments(z.mask, true);
-        const cv::Point c(int(m.m10 / m.m00), int(m.m01 / m.m00));
+        const cv::Point c(int(z.sumX() / z.area()), int(z.sumY() / z.area()));
         f.labels.centroids[z.label] = c;
         f.labels.centroidLabels(c) = z.label;
     }
@@ -70,6 +71,38 @@ std::set<int> labelsOf(const std::vector<ZoneMask> &zones)
 int main()
 {
     using namespace zone_filters;
+    // Compare the optimized one-cell ROI ring and interval traversal against
+    // the original full-frame filter measurements, including map edges/holes.
+    {
+        std::mt19937 rng(444);
+        for (int iter = 0; iter < 250; ++iter) {
+            cv::Mat1b free(31, 37, uchar(0)), unknown(free.size(), uchar(0)), mask(free.size(), uchar(0));
+            for (int y = 0; y < free.rows; ++y)
+                for (int x = 0; x < free.cols; ++x) {
+                    free(y,x) = rng()%100 < 70 ? 255 : 0;
+                    unknown(y,x) = !free(y,x) && rng()%2 ? 255 : 0;
+                    if (rng()%100 < 20) mask(y,x) = 255;
+                }
+            const auto ctx = Context::fromMap(free, unknown, 0., cv::Rect(0,0,free.cols,free.rows), kRes);
+            const ZoneMask z(1,mask);
+            const auto stats = measure(z,ctx);
+            cv::Mat1b inside = mask > 0, grown;
+            cv::dilate(inside,grown,cv::Mat::ones(3,3,CV_8U));
+            const cv::Mat1b nonFree = (grown & ~inside) & ~ctx.free;
+            const int count = cv::countNonZero(nonFree);
+            const double share = count ? double(cv::countNonZero(nonFree & ctx.unknown))/count : 0;
+            CHECK(stats.unknownBorderShare == share);
+            CHECK(stats.areaM2 == cv::countNonZero(inside)*ctx.resolution*ctx.resolution);
+            std::vector<float> values;
+            for(int y=0;y<inside.rows;++y) for(int x=0;x<inside.cols;++x)
+                if(inside(y,x) && ctx.free(y,x)) values.push_back(ctx.clearance(y,x));
+            if(!values.empty()) {
+                std::sort(values.begin(),values.end());
+                CHECK(stats.p90ClearanceM == values[static_cast<size_t>(0.9*(values.size()-1))]);
+                CHECK(stats.maxClearanceM == values.back());
+            }
+        }
+    }
     // Measurements
     {
         auto f = make();

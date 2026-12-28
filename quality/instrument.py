@@ -8,10 +8,11 @@ MARK = re.compile(r"^    buildGraph\(graph, zones, segmentation, mapInfo, labels
                   re.M)
 DUMP = r'''
     // Quality-only observation: the same labels used by the real CLI.
-    cv::Mat overlap = cv::Mat::zeros(segmentation.size(), CV_32S);
+    cv::Mat1i overlap(segmentation.size(), 0);
     for (const auto &z : zones) {
-        CV_Assert(z.mask.size() == segmentation.size());
-        cv::add(overlap, cv::Scalar(1), overlap, z.mask);
+        CV_Assert(z.size() == segmentation.size());
+        for (const auto &run : z.runs())
+            for (int x = run.x0; x < run.x1; ++x) ++overlap(run.y, x);
     }
     double maxLabel;
     cv::minMaxLoc(segmentation, nullptr, &maxLabel);

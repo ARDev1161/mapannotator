@@ -16,9 +16,9 @@ int main() {
     CV_Assert(result && result->zones.size() == 2);
     CV_Assert(result->labels.centroids.at(1) == cv::Point(a.width/2, a.height/2));
     CV_Assert(result->labels.centroids.at(2) == b.tl() - a.tl() + cv::Point(b.width/2, b.height/2));
-    CV_Assert(cv::countNonZero(result->zones[0].mask) == a.area());
-    CV_Assert(cv::countNonZero(result->zones[1].mask) == b.area());
-    CV_Assert(cv::countNonZero(result->zones[0].mask & result->zones[1].mask) == 0);
+    CV_Assert(result->zones[0].area() == a.area());
+    CV_Assert(result->zones[1].area() == b.area());
+    CV_Assert(cv::countNonZero(result->zones[0].raster(cv::Rect(0,0,result->rank.cols,result->rank.rows)) & result->zones[1].raster(cv::Rect(0,0,result->rank.cols,result->rank.rows))) == 0);
     CV_Assert(!recover(1.0));
     unknown(a.y-1, a.x+3) = 255;
     CV_Assert(!recover());

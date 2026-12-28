@@ -294,10 +294,9 @@ cv::Mat renderZonesOverlay(const std::vector<ZoneMask> &zones,
   cv::Mat roiView = baseColor(roi);
   cv::Mat tinted = roiView.clone();
 
-  for (const auto &zone : zones) {
-    CV_Assert(zone.mask.size() == roi.size());
-    tinted.setTo(labelColor(zone.label), zone.mask);
-  }
+  cv::Mat3b tintedImage = tinted;
+  for (const auto &zone : zones)
+    zone.paint(tintedImage, labelColor(zone.label));
 
   alpha = std::clamp(alpha, 0.0, 1.0);
   cv::addWeighted(roiView, 1.0 - alpha, tinted, alpha, 0.0, tinted);
@@ -307,13 +306,13 @@ cv::Mat renderZonesOverlay(const std::vector<ZoneMask> &zones,
 //--------------------------------------------------------------------------
 //  buildZoneIndex()
 //--------------------------------------------------------------------------
-static std::unordered_map<int, const cv::Mat1b *>
+static std::unordered_map<int, const ZoneMask *>
 buildZoneIndex(const std::vector<ZoneMask> &zones) {
-  std::unordered_map<int, const cv::Mat1b *> index;
+  std::unordered_map<int, const ZoneMask *> index;
   index.reserve(zones.size());
 
   for (const auto &z : zones)
-    index.emplace(z.label, &z.mask);
+    index.emplace(z.label, &z);
 
   return index;
 }
@@ -370,7 +369,7 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
   for (auto centroid : centroids) {
     // размещаем вершины (координаты в «метрах»)
     add(centroid.first, ZoneType{}, pixelToWorld(centroid.second, mapParams),
-        computeWhiteArea(zoneIndex[centroid.first], kAreaPerPixel), 10);
+        (zoneIndex[centroid.first] ? zoneIndex[centroid.first]->area() * kAreaPerPixel : 0.0), 10);
 
     // строим рёбра
     // std::cerr << "Zone " << std::to_string(centroid.first) << centroid.second
@@ -656,36 +655,48 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     }
   }
 
-  // Compact labels, build masks and one centroid per zone (kept inside the zone).
-  std::vector<uchar> present(static_cast<size_t>(nextLabel) + 1, 0);
+  // Compact zone IDs in the original ascending order and encode all zones
+  // directly from the final raster in one row-major pass. No dense per-zone
+  // mask is ever allocated by the clearance segmenter.
+  std::vector<int> byId(static_cast<size_t>(nextLabel) + 1, -1);
   for (int y = 0; y < rows; ++y)
     for (int x = 0; x < cols; ++x)
-      if (int l = lab(y, x)) present[l] = 1;
-  std::vector<int> ids;
-  for (int id = 1; id <= nextLabel; ++id)
-    if (present[id]) ids.push_back(id);
-
+      if (int l = lab(y, x)) byId[l] = 0;
   std::vector<ZoneMask> zones;
+  for (int id = 1; id <= nextLabel; ++id) {
+    if (byId[id] < 0) continue;
+    byId[id] = static_cast<int>(zones.size());
+    zones.emplace_back(byId[id] + 1, lab.size());
+  }
+  for (int y = 0; y < rows; ++y) {
+    const int *row = lab.ptr<int>(y);
+    for (int x = 0; x < cols;) {
+      const int id = row[x], begin = x++;
+      while (x < cols && row[x] == id) ++x;
+      if (id) zones[byId[id]].append(y, begin, x);
+    }
+  }
+
   labels = LabelsInfo{};
   labels.centroidLabels = cv::Mat1i::zeros(rows, cols);
-  int out = 0;
-  for (int id : ids) {
-    ZoneMask z;
-    z.label = ++out;
-    z.mask = cv::Mat1b(lab == id);
-    cv::Moments m = cv::moments(z.mask, true);
-    cv::Point c(static_cast<int>(std::lround(m.m10 / m.m00)),
-                static_cast<int>(std::lround(m.m01 / m.m00)));
+  for (auto &z : zones) {
+    z.finish();
+    cv::Point c(static_cast<int>(std::lround(double(z.sumX()) / z.area())),
+                static_cast<int>(std::lround(double(z.sumY()) / z.area())));
     c.x = std::clamp(c.x, 0, cols - 1);
     c.y = std::clamp(c.y, 0, rows - 1);
-    if (!z.mask(c)) {  // non-convex zone: use its widest point instead
-      double mx = 0.0;
-      cv::minMaxLoc(dist, nullptr, &mx, nullptr, &c, z.mask);
+    if (!z.contains(c)) {  // non-convex zone: use its widest point instead
+      float widest = -std::numeric_limits<float>::infinity();
+      for (const auto &run : z.runs())
+        for (int x = run.x0; x < run.x1; ++x)
+          if (dist(run.y, x) > widest) {
+            widest = dist(run.y, x);
+            c = cv::Point(x, run.y);
+          }
     }
     labels.centroids[z.label] = c;
     labels.centroidLabels(c) = z.label;
-    zones.push_back(std::move(z));
   }
-  labels.numLabels = out + 1;
+  labels.numLabels = static_cast<int>(zones.size()) + 1;
   return zones;
 }

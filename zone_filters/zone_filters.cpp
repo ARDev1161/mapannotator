@@ -93,28 +93,32 @@ Context Context::fromMap(const cv::Mat1b& rawFree, const cv::Mat1b& rawUnknown,
 
 ZoneStats measure(const ZoneMask& zone, const Context& ctx)
 {
-    CV_Assert(zone.mask.size() == ctx.free.size());
+    CV_Assert(zone.size() == ctx.free.size());
     ZoneStats s;
-    const cv::Mat1b inside = zone.mask > 0;
-    s.areaM2 = cv::countNonZero(inside) * ctx.resolution * ctx.resolution;
+    s.areaM2 = zone.area() * ctx.resolution * ctx.resolution;
     std::vector<float> values;
-    for (int y = 0; y < inside.rows; ++y)
-        for (int x = 0; x < inside.cols; ++x)
-            if (inside(y, x) && ctx.free(y, x))
-                values.push_back(ctx.clearance(y, x));
+    for (const auto &r : zone.runs())
+        for (int x = r.x0; x < r.x1; ++x)
+            if (ctx.free(r.y, x)) values.push_back(ctx.clearance(r.y, x));
     if (!values.empty()) {
         const auto p90 = values.begin() + static_cast<long>(0.9 * (values.size() - 1));
         std::nth_element(values.begin(), p90, values.end());
         s.p90ClearanceM = *p90;
         s.maxClearanceM = *std::max_element(values.begin(), values.end());
     }
+    // Only a one-cell neighbourhood of the zone can contribute to the ring.
+    if (zone.bounds().empty()) return s;
+    const auto b = zone.bounds();
+    const cv::Rect roi = (b + cv::Size(2, 2) - cv::Point(1, 1)) &
+                         cv::Rect(0, 0, ctx.free.cols, ctx.free.rows);
+    const cv::Mat1b inside = zone.raster(roi);
     cv::Mat1b grown;
     cv::dilate(inside, grown, cv::Mat::ones(3, 3, CV_8U));
     const cv::Mat1b ring = grown & ~inside;
-    const cv::Mat1b nonFree = ring & ~ctx.free;
+    const cv::Mat1b nonFree = ring & ~ctx.free(roi);
     const int nonFreeCount = cv::countNonZero(nonFree);
     if (nonFreeCount > 0)
-        s.unknownBorderShare = static_cast<double>(cv::countNonZero(nonFree & ctx.unknown)) / nonFreeCount;
+        s.unknownBorderShare = static_cast<double>(cv::countNonZero(nonFree & ctx.unknown(roi))) / nonFreeCount;
     return s;
 }
 

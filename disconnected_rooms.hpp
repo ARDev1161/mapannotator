@@ -96,10 +96,10 @@ inline std::optional<Recovery> recover(
         const cv::Point center = local_center + roi.tl();
         result.labels.centroids.emplace(id, center);
         result.labels.centroidLabels(center) = id;
-        ZoneMask zone;
-        zone.label = id;
-        zone.mask = cv::Mat1b::zeros(bounds.size());
-        zone.mask(roi).setTo(255);
+        ZoneMask zone(id, bounds.size());
+        for (int y = roi.y; y < roi.br().y; ++y)
+            zone.append(y, roi.x, roi.br().x);
+        zone.finish();
         result.rank(roi).setTo(1);
         result.zones.emplace_back(std::move(zone));
     }

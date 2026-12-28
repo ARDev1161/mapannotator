@@ -79,10 +79,12 @@ static int parseChainMethod(const std::string &method, rclcpp::Logger logger)
     return cv::CHAIN_APPROX_SIMPLE;
 }
 
-static std::vector<cv::Point> extractLargestContour(const cv::Mat1b &mask, int chain_method)
+static std::vector<cv::Point> extractLargestContour(const ZoneMask &zone, int chain_method)
 {
     std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(mask, contours, cv::RETR_EXTERNAL, normalizeChainMethod(chain_method));
+    const cv::Rect roi = zone.bounds();
+    if (roi.empty()) return {};
+    cv::findContours(zone.raster(roi), contours, cv::RETR_EXTERNAL, normalizeChainMethod(chain_method), roi.tl());
     if (contours.empty())
         return {};
 
@@ -173,7 +175,7 @@ static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &z
     std::unordered_map<int, AgentZoneInfo> by_id;
 
     for (const auto &z : zones) {
-        auto contour = extractLargestContour(z.mask, chain_method);
+        auto contour = extractLargestContour(z, chain_method);
         AgentZoneInfo info;
         info.id = z.label;
         if (!contour.empty())
@@ -278,7 +280,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
         tracking::relabel(snapshot->tracker, mapInfo, binaryDilated, zones, labels);
     cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
     for (const auto &z : zones)
-        segmentation.setTo(z.label, z.mask);
+        z.paint(segmentation, z.label);
 
     ZoneGraph graph;
     buildGraph(graph, zones, segmentation, mapInfo, labels.centroids,

@@ -228,7 +228,7 @@ int main(int argc, char** argv) try
         tracking::relabel(snapshot->tracker, mapInfo, rank, zones, labels);
     cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);
     for (const auto &z : zones) {
-        segmentation.setTo(z.label, z.mask);
+        z.paint(segmentation, z.label);
     }
 
     // Генерация графа связности зон
