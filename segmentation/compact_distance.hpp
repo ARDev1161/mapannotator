@@ -10,6 +10,7 @@
 #include <vector>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
+#include "integer_edt.hpp"
 
 namespace compact_distance {
 
@@ -23,6 +24,23 @@ inline const std::array<float, 65536>& roots() {
         return result;
     }();
     return lut;
+}
+
+// Verify the platform's OpenCV precise EDT rounding for each reachable
+// uint16 squared lattice distance. If it differs from the LUT, retain
+// OpenCV's original float path instead of changing the comparison values.
+inline bool integerLatticeCompatible(){
+    static const bool result=[] {
+        cv::Mat1b probe(256,256,uchar(255));
+        probe(0,0)=0;
+        cv::Mat1f d;cv::distanceTransform(probe,d,cv::DIST_L2,cv::DIST_MASK_PRECISE);
+        for(int y=0;y<probe.rows;++y)for(int x=0;x<probe.cols;++x){
+            unsigned q=unsigned(x*x+y*y);
+            if(q<=65535&&d(y,x)!=roots()[q])return false;
+        }
+        return true;
+    }();
+    return result;
 }
 
 class Field {
@@ -112,6 +130,54 @@ class Field {
         int width=0,height=0;
         std::variant<float,U8,U16,F32,Indexed8,Axis8,Axis16,AxisIndexed8> data{0.f};
 
+        void store8(U8 out){
+            if(auto axis=Axis8::encode(out,width,height))data=std::move(*axis);
+            else data=std::move(out);
+        }
+        void store16(U16 out,DictionaryScratch& scratch){
+            const auto& lut=roots();
+            if(out.size()>512){
+                auto& code=scratch.code;Indexed8 indexed;
+                indexed.indices.resize(out.size());indexed.squared.reserve(256);
+                bool fits=true;
+                for(size_t i=0;i<out.size();++i){
+                    const uint16_t q=out[i];
+                    if(code[q]==65535){
+                        if(indexed.squared.size()==256){fits=false;break;}
+                        code[q]=static_cast<uint16_t>(indexed.squared.size());indexed.squared.push_back(q);
+                    }
+                    indexed.indices[i]=static_cast<uint8_t>(code[q]);
+                }
+                for(uint16_t q:indexed.squared)code[q]=65535;
+                if(fits&&indexed.indices.size()+indexed.squared.size()*6<out.size()*2){
+                    indexed.squared.shrink_to_fit();indexed.values.reserve(indexed.squared.size());
+                    for(uint16_t q:indexed.squared)indexed.values.push_back(lut[q]);
+                    if(auto axis=Axis8::encode(indexed.indices,width,height))
+                        data=AxisIndexed8{std::move(*axis),std::move(indexed.squared),std::move(indexed.values)};
+                    else data=std::move(indexed);
+                    return;
+                }
+            }
+            if(auto axis=Axis16::encode(out,width,height))data=std::move(*axis);
+            else data=std::move(out);
+        }
+        void encodeSquared(const cv::Mat1i& a,DictionaryScratch& scratch){
+            width=a.cols;height=a.rows;
+            double mn,mx;cv::minMaxLoc(a,&mn,&mx);
+            CV_DbgAssert(mn>=0&&mx<=65535);
+            if(mn==mx){data=roots()[static_cast<unsigned>(mn)];return;}
+            if(mx<=255){
+                U8 out(a.total());size_t k=0;
+                for(int y=0;y<a.rows;++y){const auto* row=a.ptr<int>(y);
+                    for(int x=0;x<a.cols;++x)out[k++]=uint8_t(row[x]);}
+                store8(std::move(out));
+            }else{
+                U16 out(a.total());size_t k=0;
+                for(int y=0;y<a.rows;++y){const auto* row=a.ptr<int>(y);
+                    for(int x=0;x<a.cols;++x)out[k++]=uint16_t(row[x]);}
+                store16(std::move(out),scratch);
+            }
+        }
         void encode(const cv::Mat1f& a, DictionaryScratch& scratch) {
             width=a.cols;height=a.rows;
             double mn,mx;cv::minMaxLoc(a,&mn,&mx);
@@ -130,7 +196,7 @@ class Field {
                             out[k++]=static_cast<uint8_t>(q);
                         }
                     }
-                    if(exact){if(auto a=Axis8::encode(out,width,height))data=std::move(*a);else data=std::move(out);return;}
+                    if(exact){store8(std::move(out));return;}
                 } else {
                     U16 out(a.total());size_t k=0;
                     for(int y=0;y<a.rows&&exact;++y) {
@@ -141,42 +207,9 @@ class Field {
                             out[k++]=static_cast<uint16_t>(q);
                         }
                     }
-                    if(exact){
-                        // Many tiles span more than 255 squared-distance
-                        // units but contain at most 256 distinct lattice
-                        // distances. Local byte indices preserve every
-                        // original value exactly, with direct float lookup.
-                        if(out.size()>512){
-                            auto& code=scratch.code;
-                            Indexed8 indexed;
-                            indexed.indices.resize(out.size());
-                            indexed.squared.reserve(256);
-                            bool fits=true;
-                            for(size_t i=0;i<out.size();++i){
-                                const uint16_t q=out[i];
-                                if(code[q]==65535){
-                                    if(indexed.squared.size()==256){fits=false;break;}
-                                    code[q]=static_cast<uint16_t>(indexed.squared.size());
-                                    indexed.squared.push_back(q);
-                                }
-                                indexed.indices[i]=static_cast<uint8_t>(code[q]);
-                            }
-                            for(uint16_t q:indexed.squared)code[q]=65535;
-                            if(fits && indexed.indices.size()+indexed.squared.size()*6<out.size()*2){
-                                indexed.squared.shrink_to_fit();
-                                indexed.values.reserve(indexed.squared.size());
-                                for(uint16_t q:indexed.squared)indexed.values.push_back(lut[q]);
-                                if(auto axis=Axis8::encode(indexed.indices,width,height))
-                                    data=AxisIndexed8{std::move(*axis),std::move(indexed.squared),std::move(indexed.values)};
-                                else data=std::move(indexed);
-                                return;
-                            }
-                        }
-                        if(auto axis=Axis16::encode(out,width,height))data=std::move(*axis);else data=std::move(out);return;
-                    }
+                    if(exact){store16(std::move(out),scratch);return;}
                 }
             }
-            // Arbitrary exact float (including a larger range), no rounding.
             F32 out(a.total());size_t k=0;
             for(int y=0;y<a.rows;++y) {
                 const auto* row=a.ptr<float>(y);
@@ -332,29 +365,47 @@ public:
             }
             return field;
         }
-        cv::Mat1f local;
+        cv::Mat1f local;cv::Mat1i localSquared;
+        integer_edt::Scratch integerScratch;
+        // Normal-size maps have a well-tested fast OpenCV path. Only large
+        // maps (or tests explicitly forcing bounded tiled work) opt in.
+        bool tryInteger=(a.total()>=16U*1024U*1024U||fullScratchBudget==0)
+                         &&integerLatticeCompatible();
         for(int y0=0;y0<a.rows;y0+=workSide)for(int x0=0;x0<a.cols;x0+=workSide) {
             cv::Rect core(x0,y0,std::min(workSide,a.cols-x0),std::min(workSide,a.rows-y0));
             int halo=128;
-            cv::Rect roi;
+            cv::Rect roi;bool integer=false;
             // Expand until every computed core distance is no greater than
             // the distance to the closest omitted pixel. Then a nearer
             // obstacle outside the ROI is mathematically impossible.
             for(;;){
                 roi=expand(core,halo,a.size());
-                cv::distanceTransform(a(roi),local,cv::DIST_L2,cv::DIST_MASK_PRECISE);
+                integer=tryInteger&&integer_edt::transform(a(roi),localSquared,integerScratch);
+                double maxD=0;
+                if(integer){
+                    cv::minMaxLoc(localSquared(core-roi.tl()),nullptr,&maxD);
+                    if(maxD>65535)integer=false;
+                }
+                if(!integer){
+                    // A failed range/geometry attempt should not repeatedly
+                    // charge unusual open maps for both distance transforms.
+                    tryInteger=false;
+                    localSquared.release();integerScratch.vertical.release();
+                    cv::distanceTransform(a(roi),local,cv::DIST_L2,cv::DIST_MASK_PRECISE);
+                    cv::minMaxLoc(local(core-roi.tl()),nullptr,&maxD);
+                }else local.release();
                 int bound=std::numeric_limits<int>::max();
                 if(roi.x>0)bound=std::min(bound,core.x-roi.x+1);
                 if(roi.y>0)bound=std::min(bound,core.y-roi.y+1);
                 if(roi.br().x<a.cols)bound=std::min(bound,roi.br().x-core.br().x+1);
                 if(roi.br().y<a.rows)bound=std::min(bound,roi.br().y-core.br().y+1);
-                double maxD;cv::minMaxLoc(local(core-roi.tl()),nullptr,&maxD);
-                if(maxD<=bound || roi.size()==a.size())break;
+                if((integer?maxD<=double(bound)*bound:maxD<=bound)||roi.size()==a.size())break;
                 halo=std::min(std::max(a.rows,a.cols),halo*2);
             }
             for(int y=core.y;y<core.br().y;y+=side)for(int x=core.x;x<core.br().x;x+=side){
                 const cv::Rect r(x,y,std::min(side,a.cols-x),std::min(side,a.rows-y));
-                field.tile(y,x).encode(local(r-roi.tl()),dictionary);
+                if(integer)field.tile(y,x).encodeSquared(localSquared(r-roi.tl()),dictionary);
+                else field.tile(y,x).encode(local(r-roi.tl()),dictionary);
             }
         }
         return field;

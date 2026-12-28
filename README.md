@@ -456,7 +456,12 @@ than the distance to the nearest omitted pixel. The maximum-filter
 stage uses the exact halo implied by the structuring element and the
 number of iterations. Squared-distance maxima preserve their order;
 the original floating-point clearance threshold is applied after decoding.
-This does not introduce independent segmentation at tile boundaries.
+This does not introduce independent segmentation at tile boundaries. On maps with at least 16 million cells, an exact integer lower-envelope
+transform can compute squared Euclidean distances directly for compatible
+platforms. The original OpenCV transform remains the fallback for unsupported
+ranges/geometry or rounding; after a failed integer attempt the remainder
+of the field uses the original transform. Small maps retain the original
+OpenCV path.
 
 Normal-size maps use dense growth labels; large maps can use the adaptive
 label store described above. Input storage and working allocation still
