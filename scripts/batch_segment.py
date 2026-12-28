@@ -209,6 +209,13 @@ def process_map(
     if clean_artifacts_flag:
         clean_global_artifacts(workdir, global_artifacts)
 
+    # Do not mistake an old graph from a previous run for a newly
+    # generated artifact when graph files are disabled.
+    before = {
+        artifact: (workdir / artifact).stat()
+        for artifact in global_artifacts
+        if (workdir / artifact).is_file()
+    }
     meta = find_metadata(map_file)
     start_time = time.perf_counter()
     result = run_cli(binary, map_file, meta, config_file, workdir, invert=invert)
@@ -228,7 +235,9 @@ def process_map(
     copied_artifacts: Dict[str, Optional[str]] = {}
     for artifact in global_artifacts:
         src = workdir / artifact
-        if src.exists():
+        if src.is_file() and (artifact not in before or
+                src.stat().st_mtime_ns != before[artifact].st_mtime_ns or
+                src.stat().st_size != before[artifact].st_size):
             dst = output_dir / f"{name}_{artifact}"
             copy_if_exists(src, dst)
             copied_artifacts[artifact] = str(dst)

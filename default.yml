@@ -8,7 +8,7 @@
 #   unknown_fringe: { max_unknown_border: 0.4, min_p90_clearance_m: 0.75 }
 #   min_clearance: { min_clearance_m: 0.25 }
 
-# On embedded systems the standalone graph files may be skipped.
+# Standalone graph files are disabled by default; enable them when debugging.
 # The segmentation overlay, graph data and PDDL are retained.
 # diagnostics:
-#   graph_files: false
+#   graph_files: true

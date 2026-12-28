@@ -82,7 +82,7 @@ void buildGraph(mapping::ZoneGraph &graphOut,
                 const std::vector<ZoneMask> &zones,
                 const MapInfo & mapParams,
                 const std::unordered_map<int, cv::Point> &centroids,
-                tracking::Tracker* tracker = nullptr, bool graphFiles = true);
+                tracking::Tracker* tracker = nullptr, bool graphFiles = false);
 
 /**
  * @brief Tint zones over the cropped base image for visualization.

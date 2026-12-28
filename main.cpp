@@ -56,8 +56,15 @@ int main(int argc, char** argv) try
     }
     std::cout << "Loaded config from: " << configFile << std::endl;
 
+    // Quality instrumentation explicitly requests graph artifacts for parity
+    // reports. Production runs create standalone graph files only on opt-in.
+#ifdef MAPANNOTATOR_QUALITY_TRACE
+    constexpr bool defaultGraphFiles = true;
+#else
+    constexpr bool defaultGraphFiles = false;
+#endif
     const bool graphFiles = config["diagnostics"] ?
-        config["diagnostics"]["graph_files"].as<bool>(true) : true;
+        config["diagnostics"]["graph_files"].as<bool>(defaultGraphFiles) : defaultGraphFiles;
 
     tracking::Snapshot state;
     tracking::Snapshot* snapshot = nullptr;

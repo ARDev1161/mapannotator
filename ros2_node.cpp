@@ -216,7 +216,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                        cv::Mat *vis_out = nullptr,
                                        std::vector<AgentZoneInfo> *agent_zones_out = nullptr,
                                        int chain_method = cv::CHAIN_APPROX_SIMPLE,
-                                       const zone_filters::Pipeline *zoneFilters = nullptr, bool graphFiles = true,
+                                       const zone_filters::Pipeline *zoneFilters = nullptr, bool graphFiles = false,
                                        std::vector<uint8_t> *imageBuffer = nullptr)
 {
     // The OccupancyGrid conversion already supplied an 8-bit matrix.
@@ -343,7 +343,7 @@ public:
             zone_filters_.add(name, params);
             RCLCPP_INFO(get_logger(), "Zone filter %s enabled", name.c_str());
         }
-        graph_files_ = declare_parameter("diagnostics.graph_files", true);
+        graph_files_ = declare_parameter("diagnostics.graph_files", false);
         tracking_ = declare_parameter("tracking.enabled", false);
         state_.path = declare_parameter("tracking.path", std::string());
         state_.mapId = declare_parameter("tracking.map_id", std::string());
@@ -636,7 +636,7 @@ private:
     std::string goal_zone_;
     double seed_clearance_m_{0.0};
     int chain_approx_method_{cv::CHAIN_APPROX_SIMPLE};
-    bool graph_files_{true};
+    bool graph_files_{false};
 };
 
 int main(int argc, char **argv)
