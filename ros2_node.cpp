@@ -12,6 +12,7 @@
 #include <sstream>
 #include <unordered_map>
 #include <vector>
+#include <functional>
 #include <opencv2/opencv.hpp>
 #include "utils.hpp"
 #include "visualization.hpp"
@@ -205,8 +206,8 @@ static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &z
     return out;
 }
 
-static std::string generatePddlFromMap(const cv::Mat1b &raw,
-                                       const cv::Mat1b &raw_unknown,
+static std::string generatePddlFromMap(cv::Mat1b raw,
+                                       cv::Mat1b raw_unknown,
                                        const SegmenterConfig &cfg,
                                        const SegmentationParams &seg_params,
                                        const std::string &start_zone,
@@ -217,10 +218,11 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                        std::vector<AgentZoneInfo> *agent_zones_out = nullptr,
                                        int chain_method = cv::CHAIN_APPROX_SIMPLE,
                                        const zone_filters::Pipeline *zoneFilters = nullptr, bool graphFiles = false,
-                                       std::vector<uint8_t> *imageBuffer = nullptr)
+                                       std::vector<uint8_t> *imageBuffer = nullptr,
+                                       nav_msgs::msg::OccupancyGrid::ConstSharedPtr original = {})
 {
     // The OccupancyGrid conversion already supplied an 8-bit matrix.
-    const cv::Mat1b raw8u = raw;
+    cv::Mat1b raw8u = raw; // read-only alias until the source can be released
 
     cv::Mat aligned;
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
@@ -247,17 +249,41 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     p.resolution = mapInfo.resolution;
     // Segment the undilated map; keep the eroded map for the existing
     // tracking recovery and downstream output paths.
-    const cv::Mat1b freeMap = rank; // generateDenoisedAlone returns CV_8U.
+    cv::Mat1b freeMap = rank; // generateDenoisedAlone returns CV_8U.
     // Separate, fully observed rooms: the crop keeps only the largest one,
     // so recover the others first (a no-op on ordinary maps).
+    // The received OccupancyGrid is immutable during this call. Recover
+    // detached rooms queries the few candidate rims directly when no
+    // preview/filter needs a complete unknown-cell map.
+    std::function<bool(const cv::Rect&)> unknownFromSource;
+    if(raw_unknown.empty()&&original)unknownFromSource=[&original](const cv::Rect& r){
+        const size_t w=original->info.width,h=original->info.height;
+        for(int y=r.y;y<r.br().y;++y){
+            const auto* row=original->data.data()+(h-1-size_t(y))*w;
+            for(int x=r.x;x<r.br().x;++x)if(row[x]<0)return true;
+        }
+        return false;
+    };
     auto detached = disconnected_rooms::recover(raw8u, raw_unknown, freeMap,
               {crop.left, crop.top, freeMap.cols, freeMap.rows}, alignmentAngle,
-              mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params);
+              mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params,false,unknownFromSource);
+    unknownFromSource={};
+    original.reset(); // only tracking callers retain their own copy
+    const bool memoryOnly=!snapshot&&!vis_out&&(!zoneFilters||zoneFilters->empty());
+    if(memoryOnly){
+        aligned.release();raw8u.release();raw.release();raw_unknown.release();
+    }
+    cv::Size workSize=binaryDilated.size();
     if (detached) {
         crop = detached->crop;
         binaryDilated = std::move(detached->rank);
+        workSize=binaryDilated.size();
         labels = std::move(detached->labels);
         zones = std::move(detached->zones);
+    } else if(memoryOnly&&freeMap.total()>=1024U*1024U){
+        cv::Mat1b owned=freeMap;
+        freeMap.release();rank.release();binaryDilated.release();
+        zones=segmentByNormalizedClearancePacked(std::move(owned),labels,p);
     } else {
         zones = segmentByNormalizedClearance(freeMap, labels, p);
     }
@@ -269,7 +295,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                         r.label, r.filter.c_str(), r.why.c_str());
     }
     mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
-                                       {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows});
+                                       {crop.left, crop.top, workSize.width, workSize.height});
 
     if (snapshot && alignmentAngle == 0.0 && cfg.dilateConfig.kernelSize % 2 == 1 &&
         tracking::recoverEnclosures(raw, unknown, mapInfo.resolution,
@@ -436,16 +462,16 @@ public:
     }
 
 private:
-    void mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+    void mapCallback(nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg)
     {
         if (min_period_s_ <= 0.0 || !processed_once_)
         {
             processed_once_ = true;
             pending_map_.reset();
-            processMap(msg);
+            processMap(std::move(msg));
             return;
         }
-        pending_map_ = msg; // the timer segments the newest one
+        pending_map_ = std::move(msg); // the timer segments the newest one
     }
 
     void processPendingMap()
@@ -454,10 +480,10 @@ private:
             return;
         auto msg = std::move(pending_map_);
         pending_map_.reset();
-        processMap(msg);
+        processMap(std::move(msg));
     }
 
-    void processMap(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+    void processMap(nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg)
     {
         const auto &position = msg->info.origin.position;
         const auto &orientation = msg->info.origin.orientation;
@@ -486,19 +512,21 @@ private:
             publishRcAgentZones(cached_zones_);
             return;
         }
-        cv::Mat1b map(msg->info.height, msg->info.width);
-        cv::Mat1b unknown(map.size());   // -1 cells: previews and room recovery
-        cv::Mat1b tracking_unknown;      // also weakly occupied cells, for tracked enclosures
-        if (tracking_) tracking_unknown.create(map.size());
-        for (size_t y = 0; y < msg->info.height; ++y)
-        {
-            for (size_t x = 0; x < msg->info.width; ++x)
-            {
-                int8_t v = msg->data[y * msg->info.width + x];
-                if (tracking_) tracking_unknown(msg->info.height - 1 - y, x) = (v<0 || (v>0 && v<65)) ? 255 : 0;
-                uint8_t val = (v == 0) ? 255 : 0; // treat unknown as obstacle
-                map.at<uint8_t>(msg->info.height - 1 - y, x) = val;
-                unknown.at<uint8_t>(msg->info.height - 1 - y, x) = v < 0 ? 255 : 0;
+        cv::Mat1b map(msg->info.height,msg->info.width),unknown,tracking_unknown;
+        const bool needUnknown=overlay_||!zone_filters_.empty();
+        if(needUnknown)unknown.create(map.size());
+        if(tracking_)tracking_unknown.create(map.size());
+        for(size_t y=0;y<msg->info.height;++y){
+            const size_t flipped=msg->info.height-1-y;
+            const auto* src=msg->data.data()+y*msg->info.width;
+            auto* d=map.ptr<uchar>(flipped);
+            auto* u=needUnknown?unknown.ptr<uchar>(flipped):nullptr;
+            auto* t=tracking_?tracking_unknown.ptr<uchar>(flipped):nullptr;
+            for(size_t x=0;x<msg->info.width;++x){
+                const int8_t v=src[x];
+                d[x]=v==0?255:0;
+                if(u)u[x]=v<0?255:0;
+                if(t)t[x]=(v<0||(v>0&&v<65))?255:0;
             }
         }
 
@@ -516,17 +544,19 @@ private:
         if (seed_clearance_m_ > 0.0 && mapInfo.resolution > 0.0)
             seg_params_.seedClearancePx = seed_clearance_m_ / mapInfo.resolution;
 
+        const auto header = msg->header;
+        auto source = tracking_ ? msg : std::move(msg);
         cv::Mat vis;
         sensor_msgs::msg::Image img_msg;
         std::vector<AgentZoneInfo> agent_zones;
         std::string pddl;
         try {
             auto candidate = state_;
-            pddl = generatePddlFromMap(map, unknown, config_,
+            pddl = generatePddlFromMap(std::move(map), std::move(unknown), config_,
                                               seg_params_,
                                               start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, overlay_ ? &vis : nullptr,
                                               &agent_zones,
-                                              chain_approx_method_, &zone_filters_, graph_files_, overlay_ ? &img_msg.data : nullptr);
+                                              chain_approx_method_, &zone_filters_, graph_files_, overlay_ ? &img_msg.data : nullptr, std::move(source));
             if (tracking_) {
                 candidate.save();
                 state_ = std::move(candidate);
@@ -552,7 +582,7 @@ private:
                 auto *row = vis.ptr<cv::Vec3b>(y);
                 for (int x = 0; x < vis.cols; ++x) std::swap(row[x][0], row[x][2]);
             }
-            img_msg.header = msg->header;
+            img_msg.header = header;
             img_msg.height = vis.rows;
             img_msg.width = vis.cols;
             img_msg.encoding = "rgb8";
@@ -616,7 +646,7 @@ private:
 
     rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
     rclcpp::TimerBase::SharedPtr throttle_timer_;
-    nav_msgs::msg::OccupancyGrid::SharedPtr pending_map_;
+    nav_msgs::msg::OccupancyGrid::ConstSharedPtr pending_map_;
     double min_period_s_{10.0};
     bool processed_once_{false};
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pddl_pub_;
@@ -625,7 +655,7 @@ private:
     bool tracking_{false};
     zone_filters::Pipeline zone_filters_;
     tracking::Snapshot state_;
-    nav_msgs::msg::OccupancyGrid::SharedPtr last_;
+    nav_msgs::msg::OccupancyGrid::ConstSharedPtr last_;
     std_msgs::msg::String cached_pddl_;
     sensor_msgs::msg::Image cached_image_;
     std::vector<AgentZoneInfo> cached_zones_;

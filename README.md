@@ -413,7 +413,10 @@ before materializing a large zone mask. In the standalone headless CLI,
 when diagnostic overlay, zone filters and tracking are all disabled,
 a large working occupancy raster is also packed into one bit per cell
 after the exact distance transform; the owned dense raster is then freed.
-The ROS input path retains its existing message and mask interface.
+The ROS path uses the same packed rank when tracking, filters and overlay
+are disabled. It reads directly from the immutable incoming OccupancyGrid
+for detached-room unknown-cell checks rather than allocating a second
+full-size mask. The map topic, PDDL and semantic zone format are unchanged.
 
 For large preprocessing maps, run components can prove the same dominant
 external contour using a strict lower bound from fully foreground 2×2 pixel

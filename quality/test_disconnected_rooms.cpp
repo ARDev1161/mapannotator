@@ -17,7 +17,15 @@ int main() {
     };
     const auto pgm_result = pgm_recover();
     CV_Assert(pgm_result && pgm_result->zones.size() == 2);
+    auto source_recover = [&]() {
+        return disconnected_rooms::recover(raw, cv::Mat1b{}, rank, a, 0., .05, .5, params, false,
+            [&](const cv::Rect& roi){return cv::countNonZero(unknown(roi)) != 0;});
+    };
     const auto result = recover();
+    const auto source_result = source_recover();
+    CV_Assert(source_result && source_result->zones.size() == result->zones.size());
+    CV_Assert(source_result->labels.centroids == result->labels.centroids);
+    CV_Assert(cv::countNonZero(source_result->rank != result->rank)==0);
     CV_Assert(result && result->zones.size() == 2);
     CV_Assert(result->labels.centroids.at(1) == cv::Point(a.width/2, a.height/2));
     CV_Assert(result->labels.centroids.at(2) == b.tl() - a.tl() + cv::Point(b.width/2, b.height/2));
@@ -27,6 +35,7 @@ int main() {
     CV_Assert(!recover(1.0));
     unknown(a.y-1, a.x+3) = 255;
     CV_Assert(!recover());
+    CV_Assert(!source_recover());
     unknown(a.y-1, a.x+3) = 0;
     raw(a.y-1, a.x+3) = 205;
     CV_Assert(!pgm_recover());

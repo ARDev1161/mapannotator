@@ -4,6 +4,7 @@
 #include "segmentation/segmentation.hpp"
 #include "unknown_preview.hpp"
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <optional>
 
@@ -22,18 +23,21 @@ struct Recovery {
 inline std::optional<Recovery> recover(
     const cv::Mat1b& raw, const cv::Mat1b& unknown, const cv::Mat1b& stock_rank,
     const cv::Rect& stock_roi, double alignment_degrees, double resolution,
-    double min_area_m2, const SegmentationParams& params, bool pgm_unknown_from_raw = false)
+    double min_area_m2, const SegmentationParams& params, bool pgm_unknown_from_raw = false,
+    const std::function<bool(const cv::Rect&)>& unknownFromSource = {})
 {
     if (alignment_degrees != 0 || !std::isfinite(resolution) || resolution <= 0 ||
-        (!pgm_unknown_from_raw && raw.size() != unknown.size()) || stock_rank.empty() ||
+        (!pgm_unknown_from_raw && !unknownFromSource && raw.size() != unknown.size()) || stock_rank.empty() ||
         stock_roi.size() != stock_rank.size() ||
         static_cast<size_t>(cv::countNonZero(stock_rank)) != stock_rank.total())
         return std::nullopt;
 
     // PGM explicitly encodes unknown cells as 205. Query only the small
     // candidate rectangles/rims, with no full-size mask. ROS callers use
-    // their original unknown-cell mask because the binary map loses -1.
+    // their original unknown-cell mask or an immutable source accessor
+    // because the binary map loses -1.
     auto hasUnknown = [&](const cv::Rect& roi) {
+        if (unknownFromSource) return unknownFromSource(roi);
         if (!pgm_unknown_from_raw) return cv::countNonZero(unknown(roi)) != 0;
         for (int y = roi.y; y < roi.br().y; ++y) {
             const auto* row = raw.ptr<uchar>(y);

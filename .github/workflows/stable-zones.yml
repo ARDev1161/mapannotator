@@ -15,7 +15,7 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends libopencv-dev libopencv-contrib-dev libyaml-cpp-dev build-essential cmake ros-jazzy-nav-msgs ros-jazzy-sensor-msgs
+          apt-get install -y --no-install-recommends libopencv-dev libopencv-contrib-dev libyaml-cpp-dev build-essential cmake ros-jazzy-nav-msgs ros-jazzy-sensor-msgs ros-jazzy-rclpy
       - name: Compile CLI, ROS 2 node and run tests
         shell: bash
         run: |
@@ -25,3 +25,4 @@ jobs:
           ctest --test-dir build --output-on-failure
           g++ -std=c++17 -O2 tracking/tracker.cpp tests/tracking_stress.cpp -o build/tracking_stress
           build/tracking_stress
+          ROS_DOMAIN_ID=63 python3 quality/check_ros_memory.py build/mapannotator_ros2
