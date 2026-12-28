@@ -448,7 +448,9 @@ The representation is selected only if it reduces payload by at least 15%;
 all lookups and materialization retain the original exact distance. Fixed-axis
 rows decode in contiguous micro-tile spans. Integer core dilation uses a
 precomputed all-one/zero mask to apply the same wall constraint by bitwise
-AND, and fully occupied core tiles skip dilation.
+AND, and fully occupied core tiles skip dilation. The original halo is
+retained for all free cells while occupied-only outer margins are omitted
+from the dilation window.
 
 For larger maps, the EDT is computed in windows with adaptive halos:
 a window is accepted only when every distance in its core is no greater
@@ -458,7 +460,9 @@ number of iterations. Squared-distance maxima preserve their order;
 the original floating-point clearance threshold is applied after decoding.
 This does not introduce independent segmentation at tile boundaries. On maps with at least 16 million cells, an exact integer lower-envelope
 transform can compute squared Euclidean distances directly for compatible
-platforms. The original OpenCV transform remains the fallback for unsupported
+platforms. Its vertical pass uses saturated 16-bit nearest-wall distances
+in both directions before the exact integer lower envelope. The original
+OpenCV transform remains the fallback for unsupported
 ranges/geometry or rounding; after a failed integer attempt the remainder
 of the field uses the original transform. Small maps retain the original
 OpenCV path.

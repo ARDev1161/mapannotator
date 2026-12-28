@@ -438,7 +438,18 @@ inline void coreTile(const Field& field,cv::Rect global,const cv::Mat1b& area,
     auto& w32=scratch.w32;auto& grown32=scratch.grown32;
     const int x0=std::max(0,tile.x-halo),y0=std::max(0,tile.y-halo);
     const int x1=std::min(area.cols,tile.br().x+halo),y1=std::min(area.rows,tile.br().y+halo);
-    const cv::Rect window(x0,y0,x1-x0,y1-y0);
+    cv::Rect window(x0,y0,x1-x0,y1-y0);
+    // The discarded rim contains only occupied cells, permanently clamped
+    // to zero after dilation. Keep the original halo around all free cells.
+    const cv::Rect bounds=cv::boundingRect(area(window));
+    if(bounds.size()!=window.size()){
+        const cv::Rect oldTile=tile;
+        window=bounds+window.tl();
+        tile&=window;
+        output.setTo(0);
+        if(tile.empty())return;
+        output=output(tile-oldTile.tl());
+    }
     cv::compare(area(window),0,wall,cv::CMP_EQ);
     const cv::Rect inner=tile-window.tl();
     if(field.materializeSquared(window+global.tl(),w16)){

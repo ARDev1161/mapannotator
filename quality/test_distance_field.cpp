@@ -54,6 +54,21 @@ int main() {
         for(int y=0;y<area.rows;++y){const auto* p=source.row(y);std::copy(p,p+area.cols,streamed.ptr<uchar>(y));}
         equal(streamed,core,"source-mask tiled core differs");
     }
+    // Occupied margins may be excluded from the dilation rectangle, but
+    // a free pixel in the original halo must still influence the tile.
+    for(const auto& bounds : {cv::Rect(17,19,124,102), cv::Rect(61,58,5,9),
+                              cv::Rect(0,40,28,113), cv::Rect(130,0,63,33)}) {
+        cv::Mat1b a(193,193,uchar(0));
+        a(bounds).setTo(255);
+        if(bounds.width>10) a.col(bounds.x+bounds.width/2).setTo(0);
+        cv::Mat1f baseline;
+        cv::distanceTransform(a,baseline,cv::DIST_L2,cv::DIST_MASK_PRECISE);
+        auto d=compact_distance::Field::build(a,128,0);
+        for(int tileSide : {32,64,128}) for(int steps : {1,5,15}) {
+            auto core=compact_distance::coreMask(d,{0,0,a.cols,a.rows},a,steps,.6,tileSide);
+            equal(core,referenceCore(baseline,a,steps,.6),"occupied margin / halo differs");
+        }
+    }
     // This strip contains >255 squared-distance values, yet each 128-cell
     // tile has only 128 distinct values: a local dictionary can represent it.
     cv::Mat1b ramp(64,256,uchar(255));ramp.col(0).setTo(0);

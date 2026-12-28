@@ -37,6 +37,13 @@ int main(){
          CV_Assert(sq(y,x)==best);
      }
  }
+ // A distant single site exercises the sentinel and both directions.
+ for(int yWall:{0,513}){
+   cv::Mat1b strip(514,7,uchar(255));strip(yWall,3)=0;
+   CV_Assert(integer_edt::transform(strip,sq,scratch));
+   for(int y=0;y<strip.rows;++y)for(int x=0;x<strip.cols;++x)
+     CV_Assert(sq(y,x)==(y-yWall)*(y-yWall)+(x-3)*(x-3));
+ }
  cv::Mat1b a(50,50,uchar(255));CV_Assert(!integer_edt::transform(a,sq,scratch));
  std::cout<<"500 exact squared integer EDT controls\n";
 }

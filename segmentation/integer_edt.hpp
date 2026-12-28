@@ -14,29 +14,28 @@ namespace integer_edt {
 // dimensions or absent obstacles require the existing OpenCV fallback.
 struct Scratch {
     cv::Mat1w vertical;
-    std::vector<int> last,sites,cost,starts;
+    std::vector<uint16_t> last;
+    std::vector<int> sites,cost,starts;
 };
 inline bool transform(const cv::Mat1b& src,cv::Mat1i& out,Scratch& scratch){
     const int h=src.rows,w=src.cols;
     if(h<=0||w<=0||h>=65535||int64_t(h)*h+int64_t(w)*w>=std::numeric_limits<int>::max()/2)return false;
     scratch.vertical.create(src.size());
-    scratch.last.assign(w,-1);
-    bool hasWall=false;
+    if(cv::countNonZero(src)==int(src.total()))return false;
+    scratch.last.assign(w,65535);
     for(int y=0;y<h;++y){
         const auto* row=src.ptr<uchar>(y);auto* d=scratch.vertical.ptr<uint16_t>(y);
         for(int x=0;x<w;++x){
-            if(!row[x]){scratch.last[x]=y;hasWall=true;}
-            const int p=scratch.last[x];d[x]=p<0?65535:uint16_t(y-p);
+            const uint16_t v=row[x]?uint16_t(std::min(unsigned(scratch.last[x])+1,65535u)):0;
+            scratch.last[x]=v;d[x]=v;
         }
     }
-    if(!hasWall)return false;
-    std::fill(scratch.last.begin(),scratch.last.end(),h);
+    std::fill(scratch.last.begin(),scratch.last.end(),uint16_t(65535));
     for(int y=h-1;y>=0;--y){
         const auto* row=src.ptr<uchar>(y);auto* d=scratch.vertical.ptr<uint16_t>(y);
         for(int x=0;x<w;++x){
-            if(!row[x])scratch.last[x]=y;
-            const int p=scratch.last[x];
-            if(p<h)d[x]=std::min(d[x],uint16_t(p-y));
+            const uint16_t v=row[x]?uint16_t(std::min(unsigned(scratch.last[x])+1,65535u)):0;
+            scratch.last[x]=v;d[x]=std::min(d[x],v);
         }
     }
     out.create(src.size());
