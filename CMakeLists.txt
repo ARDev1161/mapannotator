@@ -26,17 +26,6 @@ if(MAPANNOTATOR_BUILD_ROS2)
     find_package(sensor_msgs REQUIRED)
 endif()
 
-include(CTest)
-if(BUILD_TESTING)
-    add_executable(tracker_test tests/tracker_test.cpp tracking/tracker.cpp)
-    add_test(NAME tracker COMMAND tracker_test)
-    add_executable(tracking_integration tests/tracking_integration.cpp
-        tracking/tracker.cpp tracking/snapshot.cpp tracking/geometry.cpp
-        mapgraph/zonegraph.cpp pddl/pddlgenerator.cpp)
-    target_link_libraries(tracking_integration PRIVATE ${OpenCV_LIBS} yaml-cpp)
-    add_test(NAME tracking_integration COMMAND tracking_integration)
-endif()
-
 set(ZONEGRAPH_SRC
     tracking/tracker.cpp tracking/geometry.cpp tracking/snapshot.cpp
     mapgraph/zonegraph.hpp mapgraph/zonegraph.cpp
@@ -50,7 +39,7 @@ set(PREPARING_SRC
 )
 
 set(SEGMENTATION_SRC
-    segmentation/endpoints.h
+    segmentation/endpoints.h segmentation/legacy_wall_extension.cpp
     segmentation/segmentation.hpp segmentation/segmentation.cpp
     segmentation/labelmapping.hpp
     segmentation/zoneclassifier.h segmentation/zoneclassifier.cpp
@@ -65,29 +54,26 @@ set(ZONE_FILTERS_SRC
     zone_filters/zone_filters.hpp zone_filters/zone_filters.cpp
 )
 
-add_executable(${PROJECT_NAME}_cli main.cpp
-                               ${ZONEGRAPH_SRC}
-                               ${PREPARING_SRC}
-                               ${SEGMENTATION_SRC}
-                               ${PDDL_SRC}
-                               ${ZONE_FILTERS_SRC}
-                               map_processing.cpp
-                               utils.hpp config.hpp)
+# Compile the native implementation once per build configuration. The CLI,
+# ROS node and tests use the same implementation, without ROS dependencies in
+# the core.
+add_library(mapannotator_core STATIC
+    ${ZONEGRAPH_SRC}
+    ${PREPARING_SRC}
+    ${SEGMENTATION_SRC}
+    ${PDDL_SRC}
+    ${ZONE_FILTERS_SRC}
+    map_processing.cpp
+    utils.hpp config.hpp)
+target_link_libraries(mapannotator_core PUBLIC ${OpenCV_LIBS} yaml-cpp)
 
+add_executable(${PROJECT_NAME}_cli main.cpp)
 set_target_properties(${PROJECT_NAME}_cli PROPERTIES OUTPUT_NAME ${PROJECT_NAME})
-target_link_libraries(${PROJECT_NAME}_cli PUBLIC ${OpenCV_LIBS} yaml-cpp)
+target_link_libraries(${PROJECT_NAME}_cli PRIVATE mapannotator_core)
 
 if(MAPANNOTATOR_BUILD_ROS2)
-    add_executable(${PROJECT_NAME}_ros2 ros2_node.cpp
-                                   ${ZONEGRAPH_SRC}
-                                   ${PREPARING_SRC}
-                                   ${SEGMENTATION_SRC}
-                                   ${PDDL_SRC}
-                                   ${ZONE_FILTERS_SRC}
-                                   map_processing.cpp
-                                   utils.hpp config.hpp)
-    target_link_libraries(${PROJECT_NAME}_ros2
-                          ${OpenCV_LIBS} yaml-cpp)
+    add_executable(${PROJECT_NAME}_ros2 ros2_node.cpp)
+    target_link_libraries(${PROJECT_NAME}_ros2 mapannotator_core)
 
     ament_target_dependencies(${PROJECT_NAME}_ros2
                               rclcpp
@@ -98,7 +84,6 @@ if(MAPANNOTATOR_BUILD_ROS2)
     install(TARGETS ${PROJECT_NAME}_ros2
             RUNTIME DESTINATION lib/${PROJECT_NAME})
 
-    ament_package()
 endif()
 
 install(TARGETS ${PROJECT_NAME}_cli
@@ -107,8 +92,14 @@ install(TARGETS ${PROJECT_NAME}_cli
 install(DIRECTORY config
         DESTINATION share/${PROJECT_NAME})
 
-include(CTest)
 if(BUILD_TESTING)
+    add_executable(tracker_test tests/tracker_test.cpp)
+    target_link_libraries(tracker_test PRIVATE mapannotator_core)
+    add_test(NAME tracker COMMAND tracker_test)
+    add_executable(tracking_integration tests/tracking_integration.cpp)
+    target_link_libraries(tracking_integration PRIVATE mapannotator_core)
+    add_test(NAME tracking_integration COMMAND tracking_integration)
+
     add_executable(test_component_roi quality/test_component_roi.cpp)
     target_link_libraries(test_component_roi PRIVATE ${OpenCV_LIBS})
     add_test(NAME component_roi COMMAND test_component_roi)
@@ -150,10 +141,8 @@ if(BUILD_TESTING)
     add_executable(test_packed_area quality/test_packed_area.cpp)
     target_link_libraries(test_packed_area PRIVATE ${OpenCV_LIBS})
     add_test(NAME packed_area COMMAND test_packed_area)
-    add_executable(test_label_capacity quality/test_label_capacity.cpp
-        ${ZONEGRAPH_SRC} ${PREPARING_SRC} ${SEGMENTATION_SRC} ${PDDL_SRC}
-        ${ZONE_FILTERS_SRC} map_processing.cpp)
-    target_link_libraries(test_label_capacity PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_executable(test_label_capacity quality/test_label_capacity.cpp)
+    target_link_libraries(test_label_capacity PRIVATE mapannotator_core)
     add_test(NAME label_capacity COMMAND test_label_capacity)
     add_executable(test_clearance_growth quality/test_clearance_growth.cpp)
     target_link_libraries(test_clearance_growth PRIVATE ${OpenCV_LIBS})
@@ -161,21 +150,17 @@ if(BUILD_TESTING)
     add_executable(test_wall_thinning quality/test_wall_thinning.cpp)
     target_link_libraries(test_wall_thinning PRIVATE ${OpenCV_LIBS})
     add_test(NAME wall_thinning COMMAND test_wall_thinning)
-    add_executable(test_unknown_dissolution quality/test_unknown_dissolution.cpp
-        preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
-    target_link_libraries(test_unknown_dissolution PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_executable(test_unknown_dissolution quality/test_unknown_dissolution.cpp)
+    target_link_libraries(test_unknown_dissolution PRIVATE mapannotator_core)
     add_test(NAME unknown_dissolution COMMAND test_unknown_dissolution)
-    add_executable(test_gray_islands quality/test_gray_islands.cpp
-        preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
-    target_link_libraries(test_gray_islands PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_executable(test_gray_islands quality/test_gray_islands.cpp)
+    target_link_libraries(test_gray_islands PRIVATE mapannotator_core)
     add_test(NAME gray_islands COMMAND test_gray_islands)
-    add_executable(test_compressed_gray quality/test_compressed_gray.cpp
-        preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
-    target_link_libraries(test_compressed_gray PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_executable(test_compressed_gray quality/test_compressed_gray.cpp)
+    target_link_libraries(test_compressed_gray PRIVATE mapannotator_core)
     add_test(NAME compressed_gray COMMAND test_compressed_gray)
-    add_executable(test_obstacle_filter quality/test_obstacle_filter.cpp
-        preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
-    target_link_libraries(test_obstacle_filter PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_executable(test_obstacle_filter quality/test_obstacle_filter.cpp)
+    target_link_libraries(test_obstacle_filter PRIVATE mapannotator_core)
     add_test(NAME obstacle_filter COMMAND test_obstacle_filter)
     set_tests_properties(obstacle_filter PROPERTIES ENVIRONMENT "MAPANNOTATOR_HEADLESS=1")
 
@@ -194,8 +179,12 @@ if(BUILD_TESTING)
     target_include_directories(test_disconnected_rooms PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_disconnected_rooms PRIVATE ${OpenCV_LIBS} yaml-cpp)
     add_test(NAME disconnected_rooms COMMAND test_disconnected_rooms)
-    add_executable(test_zone_filters quality/test_zone_filters.cpp zone_filters/zone_filters.cpp)
+    add_executable(test_zone_filters quality/test_zone_filters.cpp)
     target_include_directories(test_zone_filters PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(test_zone_filters PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    target_link_libraries(test_zone_filters PRIVATE mapannotator_core)
     add_test(NAME zone_filters COMMAND test_zone_filters)
+endif()
+
+if(MAPANNOTATOR_BUILD_ROS2)
+    ament_package()
 endif()

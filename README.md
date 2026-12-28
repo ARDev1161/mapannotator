@@ -50,7 +50,7 @@ that consumes `nav_msgs/OccupancyGrid` messages.
 6. Merge small zones, split large zones locally, and compute centroids.
 7. Build the adjacency graph and convert coordinates to metric space.
 8. Classify zones using semantic rules (`ZoneClassifier`, `config/rules.yaml`).
-9. Generate PDDL and visualizations (`PDDLGenerator`, `colorizeSegmentation`).
+9. Generate PDDL and visualizations (`PDDLGenerator`, `renderZonesOverlay`).
 
 ## Segmentation mode
 

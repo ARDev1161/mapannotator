@@ -13,6 +13,7 @@
 #include "segmentation/segmentation.hpp"
 
 /**
+ * Legacy wall-completion helper, not used by the active clearance pipeline.
  * @brief Найти прямые стены и продлить их до ближайшей стены или границы карты.
  * @param wallFreeMap Бинарная карта (0 = стена, 255 = свободно).
  * @return Копия карты с дорисованными продолжениями стен (0 там, где стена).

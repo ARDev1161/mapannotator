@@ -51,46 +51,9 @@
         int iterations = 1; ///< number of iterations
     };
 
-    /** Configuration for ridge map generation. */
-    struct RidgeConfig {
-        std::string mode = "";           ///< generation mode
-        std::vector<double> sigmas = {1.0, 2.0, 3.0}; ///< list of scales
-    };
-
-    /** Parameters used for computing the label list. */
-    struct LabelsListConfig {
-        double sigmaStart = 1.0;              ///< starting sigma
-        double sigmaStep = 0.2;               ///< step between sigma values
-        double gaussianSeedsThreshold = 0.05; ///< threshold for seeds
-        int maxIter = 1;                      ///< number of iterations
-        int backgroundErosionKernelSize = 3;  ///< erosion kernel size
-        bool debug = true;                    ///< enable debug output
-    };
-
-    /** Configuration for the over-segmentation stage. */
-    struct OverSegmentConfig {
-        // Additional parameters for map_initial_seeds or final watershed can be
-        // added here.
-    };
-
-    /** Configuration for node merging stage. */
-    struct MergeNodesConfig {
-        double areaThreshold = 10.0; ///< merge zones smaller than this area
-    };
-
-    /** Configuration for edge merging stage. */
-    struct MergeEdgesConfig {
-        double lengthThreshold; ///< merge edges shorter than this length
-    };
-
     /** Combined configuration for the full segmentation pipeline. */
     struct SegmenterConfig {
         AlignmentConfig alignmentConfig;   ///< alignment parameters
         DenoiseConfig denoiseConfig;       ///< denoising parameters
         DilateConfig dilateConfig;         ///< dilation parameters
-        RidgeConfig ridgeConfig;           ///< ridge map parameters
-        LabelsListConfig labelsListConfig; ///< label list computation
-        OverSegmentConfig overSegmentConfig; ///< over-segmentation parameters
-        MergeNodesConfig mergeNodesConfig;   ///< node merge parameters
-        MergeEdgesConfig mergeEdgesConfig;   ///< edge merge parameters
     };

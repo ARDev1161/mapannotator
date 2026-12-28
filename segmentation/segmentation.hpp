@@ -39,37 +39,6 @@ public:
      */
     static CropInfo cropSingleInfo(const cv::Mat& map, int padding = 0);
     /**
-     * @brief Compute common cropping info for two maps.
-     *
-     * @param rankMap   First map.
-     * @param trackMap  Second map (same size).
-     * @return          Offsets covering non-zero areas of both maps.
-     */
-    static CropInfo cropBundleInfo(const cv::Mat& rankMap, const cv::Mat& trackMap);
-
-    /**
-     * @brief Crop map using previously obtained CropInfo.
-     *
-     * @param map   Source image.
-     * @param info  CropInfo offsets (relative to original size).
-     * @return      Cropped clone.
-     */
-    static cv::Mat cropBackground(const cv::Mat& map, const CropInfo& info);
-    /**
-     * @brief Restore original size by padding cropped image with background colour.
-     *
-     * @param map         Cropped image.
-     * @param info        Offsets used during cropping.
-     * @param background  Background colour to fill.
-     * @return            Uncropped image.
-     */
-    static cv::Mat uncropBackground(const cv::Mat& map, const CropInfo& info, const cv::Scalar& background);
-
-    /** Replace pixels with the specified border label by 255.
-     * If border_label == -1 the maximal label value is used. */
-    static cv::Mat remapBorder(const cv::Mat& map, int border_label = -1);
-
-    /**
      * @brief Remove small connected components from a binary image.
      *
      * @param src           Binary image (0/255).
