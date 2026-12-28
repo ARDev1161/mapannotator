@@ -15,10 +15,9 @@ static int process(tracking::Tracker& tracker, int label, int margin) {
     std::vector<ZoneMask> zones{{label,mask}};
     LabelsInfo labels;
     labels.centroids[label] = {30+margin,30};
-    labels.centroidLabels = cv::Mat1i::zeros(mask.size());
     tracking::relabel(tracker,map,mask,zones,labels);
     int id = zones.front().label;
-    CHECK(labels.centroidLabels(30,30+margin) == id);
+    CHECK(labels.centroids.at(id) == cv::Point(30+margin,30));
     CHECK(labels.centroids.count(id) == 1);
     const auto& shape = tracker.tracks.at(id).shape;
     CHECK(shape.peaks.size() == 1);

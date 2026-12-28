@@ -278,12 +278,9 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     }
     if (snapshot)
         tracking::relabel(snapshot->tracker, mapInfo, binaryDilated, zones, labels);
-    cv::Mat1i segmentation = cv::Mat::zeros(binaryDilated.size(), CV_32S);
-    for (const auto &z : zones)
-        z.paint(segmentation, z.label);
 
     ZoneGraph graph;
-    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids,
+    buildGraph(graph, zones, mapInfo, labels.centroids,
                snapshot ? &snapshot->tracker : nullptr);
 
     cv::Mat baseImage = aligned.empty() ? cv::Mat(raw) : aligned;

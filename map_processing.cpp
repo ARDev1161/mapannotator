@@ -12,13 +12,13 @@
 #include <optional>
 #include <queue>
 #include <string>
-#include <unordered_set>
 
 #include "mapgraph/zone_graph_dot.hpp"
 #include "mapgraph/zone_graph_draw.hpp"
 #include "segmentation/endpoints.h"
 #include "segmentation/clearance_growth.hpp"
 #include "segmentation/component_roi.hpp"
+#include "segmentation/zone_adjacency.hpp"
 #include "segmentation/zoneclassifier.h"
 #include "utils.hpp"
 
@@ -218,54 +218,6 @@ cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap) {
   return result;
 }
 
-//--------------------------------------------------------------------------
-//  buildZoneAdjacency()
-//--------------------------------------------------------------------------
-static std::unordered_map<int, std::vector<int>>
-buildZoneAdjacency(const cv::Mat1i &zones, bool use8Connectivity = false) {
-  CV_Assert(!zones.empty() && zones.type() == CV_32S);
-
-  const cv::Size sz = zones.size();
-
-  const std::vector<cv::Point> off4{{1, 0}, {0, 1}};
-  const std::vector<cv::Point> off8{{1, 0}, {0, 1}, {1, 1}, {1, -1}};
-  const auto &offs = use8Connectivity ? off8 : off4;
-
-  std::unordered_map<int, std::unordered_set<int>> tmpAdj;
-
-  for (int y = 0; y < sz.height; ++y) {
-    const int *row = zones.ptr<int>(y);
-    for (int x = 0; x < sz.width; ++x) {
-      int lbl = row[x];
-      if (lbl <= 0)
-        continue; // фон
-
-      for (const auto &d : offs) {
-        int nx = x + d.x, ny = y + d.y;
-        if ((unsigned)nx >= (unsigned)sz.width ||
-            (unsigned)ny >= (unsigned)sz.height)
-          continue;
-
-        int nLbl = zones.at<int>(ny, nx);
-        if (nLbl <= 0 || nLbl == lbl)
-          continue; // тот же или фон
-
-        tmpAdj[lbl].insert(nLbl);
-        tmpAdj[nLbl].insert(lbl); // граф неориентированный
-      }
-    }
-  }
-
-  std::unordered_map<int, std::vector<int>> adjacency;
-  adjacency.reserve(tmpAdj.size());
-
-  for (auto &[lbl, set] : tmpAdj) {
-    adjacency[lbl] = {set.begin(), set.end()};
-    std::sort(adjacency[lbl].begin(), adjacency[lbl].end());
-  }
-  return adjacency;
-}
-
 static cv::Vec3b labelColor(int label) {
   cv::RNG rng(static_cast<uint64_t>(label) * 9781u + 13579u);
   return cv::Vec3b(rng.uniform(60, 255), rng.uniform(60, 255),
@@ -342,7 +294,7 @@ static void annotateGraph(ZoneGraph &graph, const std::string &rulefile, trackin
 //  buildGraph()
 //--------------------------------------------------------------------------
 void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
-                const cv::Mat1i &zonesMat, const MapInfo &mapParams,
+                const MapInfo &mapParams,
                 const std::unordered_map<int, cv::Point> &centroids, tracking::Tracker* tracker) {
   auto add = [&](ZoneId id, ZoneType t, cv::Point2d c, double area,
                  double perimeter) {
@@ -354,7 +306,7 @@ void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
   };
 
   std::unordered_map<int, std::vector<int>> zoneGraph =
-      buildZoneAdjacency(zonesMat, /*use8Connectivity=*/true);
+      zone_adjacency::fromRuns(zones, cv::Size(mapParams.width, mapParams.height), true);
 
   // Assume map resolution is 5 cm per pixel ⇒ area per pixel = 0.05 × 0.05 m².
   const double kAreaPerPixel = tracker ? mapParams.resolution * mapParams.resolution : 0.05 * 0.05;
@@ -679,7 +631,6 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   }
 
   labels = LabelsInfo{};
-  labels.centroidLabels = cv::Mat1i::zeros(rows, cols);
   for (auto &z : zones) {
     z.finish();
     cv::Point c(static_cast<int>(std::lround(double(z.sumX()) / z.area())),
@@ -696,7 +647,6 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
           }
     }
     labels.centroids[z.label] = c;
-    labels.centroidLabels(c) = z.label;
   }
   labels.numLabels = static_cast<int>(zones.size()) + 1;
   return zones;

@@ -11,7 +11,6 @@
 
 /** Information about detected label centroids. */
 struct LabelsInfo {
-    cv::Mat1i                          centroidLabels;   ///< 0 = background, >0 = label id at centroid
     std::unordered_map<int, cv::Point> centroids;        ///< label → (x,y)
     int                                numLabels;        ///< number of labels including background
 };

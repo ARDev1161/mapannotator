@@ -51,11 +51,9 @@ Fixture make()
     f.unknown(beam).setTo(0);
     f.zones = {zone(1, room, size), zone(2, beam, size), zone(3, corridor, size), zone(4, gap, size)};
     f.labels.numLabels = 5;
-    f.labels.centroidLabels = cv::Mat1i::zeros(size);
     for (const auto &z : f.zones) {
         const cv::Point c(int(z.sumX() / z.area()), int(z.sumY() / z.area()));
         f.labels.centroids[z.label] = c;
-        f.labels.centroidLabels(c) = z.label;
     }
     return f;
 }
@@ -133,7 +131,6 @@ int main()
         CHECK(removed.size() == 2 && removed[0].label == 2 && removed[0].filter == "unknown_fringe");
         CHECK(removed[1].label == 4 && removed[1].filter == "min_clearance");
         CHECK(!f.labels.centroids.count(2) && !f.labels.centroids.count(4));
-        CHECK(cv::countNonZero(f.labels.centroidLabels == 2) == 0);
     }
     // A wide zone with an unknown border (half-explored room) is kept
     {

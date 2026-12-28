@@ -74,13 +74,11 @@ std::vector<ZoneMask> segmentByNormalizedClearance(const cv::Mat1b &srcBinary,
  *
  * @param graphOut   Resulting graph.
  * @param zones      Zone masks (read-only).
- * @param zonesMat   Label image matching the zones.
  * @param mapParams  Map metadata describing resolution/origin.
  * @param centroids  Centroid locations in pixel coordinates.
  */
 void buildGraph(mapping::ZoneGraph &graphOut,
                 const std::vector<ZoneMask> &zones,
-                const cv::Mat1i &zonesMat,
                 const MapInfo & mapParams,
                 const std::unordered_map<int, cv::Point> &centroids,
                 tracking::Tracker* tracker = nullptr);

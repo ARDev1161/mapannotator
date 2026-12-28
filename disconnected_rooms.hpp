@@ -84,7 +84,6 @@ inline std::optional<Recovery> recover(
     result.rank = cv::Mat1b::zeros(bounds.size());
     result.crop = {bounds.x, bounds.y, raw.cols - bounds.br().x, raw.rows - bounds.br().y};
     result.labels.numLabels = static_cast<int>(rooms.size()) + 1;
-    result.labels.centroidLabels = cv::Mat1i::zeros(bounds.size());
     for (const auto& room : rooms) {
         const cv::Rect roi = room - bounds.tl();
         // Each component has already been proven to be a completely observed
@@ -95,7 +94,6 @@ inline std::optional<Recovery> recover(
         const int id = static_cast<int>(result.zones.size()) + 1;
         const cv::Point center = local_center + roi.tl();
         result.labels.centroids.emplace(id, center);
-        result.labels.centroidLabels(center) = id;
         ZoneMask zone(id, bounds.size());
         for (int y = roi.y; y < roi.br().y; ++y)
             zone.append(y, roi.x, roi.br().x);

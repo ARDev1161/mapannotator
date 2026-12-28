@@ -181,8 +181,6 @@ std::vector<Rejection> Pipeline::apply(std::vector<ZoneMask>& zones, LabelsInfo&
             continue;
         }
         labels.centroids.erase(zone.label);
-        if (!labels.centroidLabels.empty())
-            labels.centroidLabels.setTo(0, labels.centroidLabels == zone.label);
     }
     zones = std::move(kept);
     return removed;

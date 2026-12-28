@@ -52,15 +52,13 @@ void relabel(Tracker& tracker, const MapInfo& map, const cv::Mat1b& freeSpace,
         }
     }
     const auto ids = tracker.update(observations);
-    // The raster uses sparse IDs. numLabels remains a count, never an ID bound.
+    // Tracked IDs are sparse. numLabels remains a count, never an ID bound.
     auto old = std::move(labels.centroids);
     labels.centroids.clear();
-    labels.centroidLabels.setTo(0);
     for (auto& z : zones) {
         const auto centre = old.at(z.label);
         z.label = ids.at(z.label);
         labels.centroids.emplace(z.label,centre);
-        labels.centroidLabels(centre) = z.label;
     }
 }
 } // namespace tracking

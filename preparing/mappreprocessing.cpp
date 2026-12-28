@@ -285,70 +285,65 @@ cv::Mat MapPreprocessing::removeGrayIslands(const cv::Mat& src, int connectivity
     CV_Assert(!src.empty());
     CV_Assert(connectivity == 4 || connectivity == 8);
 
-    int type = src.type();
-    cv::Mat work;
-    // Для удобства работы приводим изображение к CV_8U (0..255).
+    const int type = src.type();
+    cv::Mat1b work;
     if (type != CV_8U)
         src.convertTo(work, CV_8U, 255.0);
     else
-        work = src.clone();
+        work = src; // read only; reuse the visited raster for the output
 
-    // Очередь для обхода и матрица посещённых пикселей.
-    cv::Mat visited = cv::Mat::zeros(work.size(), CV_8U);
-    std::queue<cv::Point> q;
+    cv::Mat1b visited(work.size(), uchar(0));
+    struct Run { int y, x0, x1; };
+    std::queue<Run> active;
+    auto isGray = [](uchar value) { return value != 0 && value != 255; };
+    // Expand a whole unvisited horizontal run, not one queue entry per cell.
+    auto seed = [&](int y, int x) -> int {
+        auto *seen = visited.ptr<uchar>(y);
+        const auto *row = work.ptr<uchar>(y);
+        if (seen[x] || !isGray(row[x])) return x + 1;
+        int left = x, right = x + 1;
+        while (left > 0 && !seen[left - 1] && isGray(row[left - 1])) --left;
+        while (right < work.cols && !seen[right] && isGray(row[right])) ++right;
+        std::fill(seen + left, seen + right, uchar(1));
+        active.push({y, left, right});
+        return right;
+    };
+    const int delta = connectivity == 8 ? 1 : 0;
+    auto seedRange = [&](int y, int left, int right) {
+        if (y < 0 || y >= work.rows) return;
+        int x = std::max(0, left);
+        right = std::min(right, work.cols);
+        while (x < right) x = seed(y, x);
+    };
+    // All black pixels are sources. Only their gray neighbors need to enter
+    // the queue. Traverse black runs sequentially and inspect their perimeter.
+    for (int y = 0; y < work.rows; ++y) {
+        const auto *row = work.ptr<uchar>(y);
+        for (int x = 0; x < work.cols;) {
+            if (row[x] != 0) { ++x; continue; }
+            const int left = x++;
+            while (x < work.cols && row[x] == 0) ++x;
+            if (left > 0) seed(y, left - 1);
+            if (x < work.cols) seed(y, x);
+            seedRange(y - 1, left - delta, x + delta);
+            seedRange(y + 1, left - delta, x + delta);
+        }
+    }
+    while (!active.empty()) {
+        const auto r = active.front(); active.pop();
+        seedRange(r.y - 1, r.x0 - delta, r.x1 + delta);
+        seedRange(r.y + 1, r.x0 - delta, r.x1 + delta);
+    }
 
-    // Стартовые точки обхода – все чёрные пиксели.
-    for (int y = 0; y < work.rows; ++y)
-    {
+    // The traversal is complete: overwrite visitation flags with the output
+    // pixels in one sequential pass, instead of allocating another image.
+    for (int y = 0; y < work.rows; ++y) {
+        const auto *row = work.ptr<uchar>(y);
+        auto *seen = visited.ptr<uchar>(y);
         for (int x = 0; x < work.cols; ++x)
-        {
-            if (work.at<uchar>(y, x) == 0)
-            {
-                visited.at<uchar>(y, x) = 1;
-                q.emplace(x, y);
-            }
-        }
+            seen[x] = (isGray(row[x]) && !seen[x]) ? 255 : row[x];
     }
-
-    // Варианты смещений соседей: 4- или 8-связность.
-    std::vector<cv::Point> dirs;
-    if (connectivity == 4)
-        dirs = { {1,0}, {-1,0}, {0,1}, {0,-1} };
-    else
-        dirs = { {1,0}, {-1,0}, {0,1}, {0,-1}, {1,1}, {1,-1}, {-1,1}, {-1,-1} };
-
-    // BFS: отмечаем все пиксели, достижимые из чёрных через не-белые клетки.
-    while (!q.empty())
-    {
-        cv::Point p = q.front();
-        q.pop();
-        for (const auto& d : dirs)
-        {
-            int nx = p.x + d.x;
-            int ny = p.y + d.y;
-            if (nx < 0 || ny < 0 || nx >= work.cols || ny >= work.rows)
-                continue;
-            if (visited.at<uchar>(ny, nx))
-                continue;
-            uchar val = work.at<uchar>(ny, nx);
-            if (val == 255) // белый пиксель не проходим
-                continue;
-            visited.at<uchar>(ny, nx) = 1;
-            q.emplace(nx, ny);
-        }
-    }
-
-    // Перекрашиваем серые пиксели, которые не были помечены как достижимые.
-    cv::Mat result = work.clone();
-    for (int y = 0; y < work.rows; ++y)
-    {
-        for (int x = 0; x < work.cols; ++x)
-        {
-            uchar val = work.at<uchar>(y, x);
-            if (val != 0 && val != 255 && !visited.at<uchar>(y, x))
-                result.at<uchar>(y, x) = 255; // изолированный "остров" -> белый
-        }
-    }
+    const cv::Mat result = visited;
 
     if (type != CV_8U)
     {

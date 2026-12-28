@@ -223,17 +223,13 @@ int main(int argc, char** argv) try
         mapInfo = sourceMap;
     }
 
-    // Создание матрицы зон
+    // Устойчивые идентификаторы зон
     if (snapshot)
         tracking::relabel(snapshot->tracker, mapInfo, rank, zones, labels);
-    cv::Mat1i segmentation = cv::Mat::zeros(rank.size(), CV_32S);
-    for (const auto &z : zones) {
-        z.paint(segmentation, z.label);
-    }
 
     // Генерация графа связности зон
     ZoneGraph graph;
-    buildGraph(graph, zones, segmentation, mapInfo, labels.centroids,
+    buildGraph(graph, zones, mapInfo, labels.centroids,
                snapshot ? &snapshot->tracker : nullptr);
 
     // Отрисовка графа связности поверх кадрированного/выравненного изображения

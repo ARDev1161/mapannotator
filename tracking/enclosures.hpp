@@ -21,7 +21,6 @@ inline bool recoverEnclosures(const cv::Mat1b& raw, const cv::Mat1b& unknown,
     std::vector<ZoneMask> recovered;
     LabelsInfo points;
     points.numLabels = n;
-    points.centroidLabels = cv::Mat1i::zeros(raw.size());
     cv::Mat1b result(raw.size(),uchar(0));
     for (int i=1; i<n; ++i) {
         const int* s = stats.ptr<int>(i);
@@ -52,7 +51,6 @@ inline bool recoverEnclosures(const cv::Mat1b& raw, const cv::Mat1b& unknown,
         cv::minMaxLoc(dist,nullptr,&radius,nullptr,&seed);
         if (radius<clearance) return false;
         points.centroids.emplace(i,seed);
-        points.centroidLabels(seed)=i;
         result.setTo(1,mask);
         recovered.push_back({i,mask});
     }

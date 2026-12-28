@@ -4,10 +4,12 @@ import re
 from pathlib import Path
 
 # The CLI's buildGraph call; later arguments (e.g. the zone tracker) may vary.
-MARK = re.compile(r"^    buildGraph\(graph, zones, segmentation, mapInfo, labels\.centroids[^;]*\);\n",
+MARK = re.compile(r"^    buildGraph\(graph, zones, mapInfo, labels\.centroids[^;]*\);\n",
                   re.M)
 DUMP = r'''
     // Quality-only observation: the same labels used by the real CLI.
+    cv::Mat1i segmentation(rank.size(), 0);
+    for (const auto &z : zones) z.paint(segmentation, z.label);
     cv::Mat1i overlap(segmentation.size(), 0);
     for (const auto &z : zones) {
         CV_Assert(z.size() == segmentation.size());
