@@ -51,3 +51,24 @@ quality scoring pending a validated room annotation. They remain in the
 IPA references are still provisional; do not optimize or claim room correctness
 from them alone. The hold applies only to reference metrics, not to the input
 map, segmentation, or the recorded prediction.
+
+### Connected large-map stress benchmark (Linux)
+
+Generate the same repeated Office G occupancy grid used for memory profiling
+from the pinned IPA map (or its `dataset/ipa/office_g/input.pgm` copy):
+
+```sh
+python3 quality/mosaic_benchmark.py generate dataset/ipa/office_g/input.pgm mosaic10
+python3 quality/mosaic_benchmark.py run build/mapannotator mosaic10 bench-current
+```
+
+The default 10-by-10 fixture is 21,140 by 23,780 pixels at 0.05 m/pixel.
+The tile entrances are connected by a common corridor network. The PGM is
+streamed to disk, and `fixture.json` records its SHA-256 and dimensions.
+The benchmark disables both diagnostic outputs and alignment (the normal ROS
+default), uses one CPU, and records total CPU time, maximum RSS and the
+PDDL SHA-256. Use `--alignment` to explicitly exercise the optional Hough
+alignment stage. For comparison, run both builds on the same host against
+the same fixture, without overlapping benchmark runs; `--repeats 1` on
+generation creates a smaller smoke fixture. The process is limited to
+5 GiB address space and 240 CPU seconds by default (configurable).
