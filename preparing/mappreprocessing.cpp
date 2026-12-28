@@ -1,6 +1,7 @@
 #include "mappreprocessing.hpp"
 #include "tiled_unknown.hpp"
 #include "tiled_canny.hpp"
+#include "crop_components.hpp"
 #include "../segmentation/run_components.hpp"
 
 #include <opencv2/imgproc.hpp>
@@ -400,10 +401,15 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     }
 #endif
 
-    // Создаем бинарную карту и вычисляем обрезку по наибольшему контуру.
-    cv::Mat1b binaryForCrop = makeBinary(preprocessed, config.binaryForCropThreshold * 255, 255);
+    // For a provably dominant connected component, its bounding box is
+    // exactly the crop selected by the original largest exterior contour,
+    // with neither a full threshold mask nor OpenCV's padded contour copy.
+    const double cropThreshold=config.binaryForCropThreshold*255;
+    std::optional<cv::Rect> provenCrop;
+    if(preprocessed.total()>4U*1024U*1024U)
+        provenCrop=crop_components::dominantCrop(cv::Mat1b(preprocessed),cropThreshold);
 
-    // Кадрируем по наибольшему контуру, чтобы отсечь пустые поля без ручного padding.
+    // Keep the original contour selection for ambiguous cases.
     auto cropByLargestContour = [](const cv::Mat &binary) -> Segmentation::CropInfo
     {
         CV_Assert(binary.type() == CV_8UC1);
@@ -430,8 +436,28 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
         info.bottom = binary.rows - (best.y + best.height);
         return info;
     };
-    Segmentation::CropInfo cropInfo = cropByLargestContour(binaryForCrop);
-    binaryForCrop.release();
+    Segmentation::CropInfo cropInfo;
+    if(provenCrop){
+        if(!provenCrop->empty()){
+            cropInfo.left=provenCrop->x;
+            cropInfo.top=provenCrop->y;
+            cropInfo.right=preprocessed.cols-provenCrop->br().x;
+            cropInfo.bottom=preprocessed.rows-provenCrop->br().y;
+        }
+    }else{
+        cv::Mat1b binaryForCrop;
+        bool nonzeroEquivalent=preprocessed.total()>4U*1024U*1024U&&std::isfinite(cropThreshold);
+        if(nonzeroEquivalent){
+            for(int y=0;y<preprocessed.rows&&nonzeroEquivalent;++y){
+                const auto*p=preprocessed.ptr<uchar>(y);
+                for(int x=0;x<preprocessed.cols;++x)
+                    if((p[x]!=0)!=(p[x]>cropThreshold)){nonzeroEquivalent=false;break;}
+            }
+        }
+        if(nonzeroEquivalent)binaryForCrop=preprocessed;
+        else binaryForCrop=makeBinary(preprocessed,cropThreshold,255);
+        cropInfo=cropByLargestContour(binaryForCrop);
+    }
 
     // Освобождаем память, если необходимо.
     // Обрезаем исходное изображение до ROI.

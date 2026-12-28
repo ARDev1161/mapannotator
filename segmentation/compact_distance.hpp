@@ -29,11 +29,20 @@ class Field {
     using U8=std::vector<uint8_t>;
     using U16=std::vector<uint16_t>;
     using F32=std::vector<float>;
+    struct Indexed8 {
+        U8 indices;
+        U16 squared;
+        F32 values;
+    };
+    struct DictionaryScratch {
+        std::array<uint16_t,65536> code;
+        DictionaryScratch(){code.fill(65535);}
+    };
     struct Tile {
         int width=0,height=0;
-        std::variant<float,U8,U16,F32> data{0.f};
+        std::variant<float,U8,U16,F32,Indexed8> data{0.f};
 
-        void encode(const cv::Mat1f& a) {
+        void encode(const cv::Mat1f& a, DictionaryScratch& scratch) {
             width=a.cols;height=a.rows;
             double mn,mx;cv::minMaxLoc(a,&mn,&mx);
             if(mn==mx){data=static_cast<float>(mn);return;}
@@ -62,7 +71,36 @@ class Field {
                             out[k++]=static_cast<uint16_t>(q);
                         }
                     }
-                    if(exact){data=std::move(out);return;}
+                    if(exact){
+                        // Many tiles span more than 255 squared-distance
+                        // units but contain at most 256 distinct lattice
+                        // distances. Local byte indices preserve every
+                        // original value exactly, with direct float lookup.
+                        if(out.size()>512){
+                            auto& code=scratch.code;
+                            Indexed8 indexed;
+                            indexed.indices.resize(out.size());
+                            indexed.squared.reserve(256);
+                            bool fits=true;
+                            for(size_t i=0;i<out.size();++i){
+                                const uint16_t q=out[i];
+                                if(code[q]==65535){
+                                    if(indexed.squared.size()==256){fits=false;break;}
+                                    code[q]=static_cast<uint16_t>(indexed.squared.size());
+                                    indexed.squared.push_back(q);
+                                }
+                                indexed.indices[i]=static_cast<uint8_t>(code[q]);
+                            }
+                            for(uint16_t q:indexed.squared)code[q]=65535;
+                            if(fits && indexed.indices.size()+indexed.squared.size()*6<out.size()*2){
+                                indexed.squared.shrink_to_fit();
+                                indexed.values.reserve(indexed.squared.size());
+                                for(uint16_t q:indexed.squared)indexed.values.push_back(lut[q]);
+                                data=std::move(indexed);return;
+                            }
+                        }
+                        data=std::move(out);return;
+                    }
                 }
             }
             // Arbitrary exact float (including a larger range), no rounding.
@@ -77,6 +115,7 @@ class Field {
             size_t i=size_t(y)*width+x;
             if(auto p=std::get_if<U8>(&data))return roots()[(*p)[i]];
             if(auto p=std::get_if<U16>(&data))return roots()[(*p)[i]];
+            if(auto p=std::get_if<Indexed8>(&data))return p->values[p->indices[i]];
             if(auto p=std::get_if<F32>(&data))return (*p)[i];
             return std::get<float>(data);
         }
@@ -89,13 +128,16 @@ class Field {
             } else if(auto p=std::get_if<U16>(&data)) {
                 const auto* s=p->data()+i;
                 for(int k=0;k<n;++k)dst[k]=lut[s[k]];
+            } else if(auto p=std::get_if<Indexed8>(&data)) {
+                const auto* s=p->indices.data()+i;
+                for(int k=0;k<n;++k)dst[k]=p->values[s[k]];
             } else if(auto p=std::get_if<F32>(&data))
                 std::copy_n(p->data()+i,n,dst);
             else
                 std::fill_n(dst,n,std::get<float>(data));
         }
         bool squaredAvailable()const {
-            if(std::holds_alternative<U8>(data)||std::holds_alternative<U16>(data))return true;
+            if(std::holds_alternative<U8>(data)||std::holds_alternative<U16>(data)||std::holds_alternative<Indexed8>(data))return true;
             if(const auto* c=std::get_if<float>(&data)){
                 if(*c<0.f||*c>roots().back())return false;
                 unsigned q=static_cast<unsigned>((*c)*(*c)+.5f);
@@ -109,7 +151,10 @@ class Field {
                 const auto* s=p->data()+i;
                 for(int k=0;k<n;++k)dst[k]=s[k];
             } else if(auto p=std::get_if<U16>(&data)) std::copy_n(p->data()+i,n,dst);
-            else {
+            else if(auto p=std::get_if<Indexed8>(&data)) {
+                const auto* s=p->indices.data()+i;
+                for(int k=0;k<n;++k)dst[k]=p->squared[s[k]];
+            } else {
                 float c=std::get<float>(data);
                 std::fill_n(dst,n,static_cast<uint16_t>(c*c+.5f));
             }
@@ -118,6 +163,7 @@ class Field {
             if(auto p=std::get_if<U8>(&data))return p->size();
             if(auto p=std::get_if<U16>(&data))return p->size()*sizeof(uint16_t);
             if(auto p=std::get_if<F32>(&data))return p->size()*sizeof(float);
+            if(auto p=std::get_if<Indexed8>(&data))return p->indices.size()+p->squared.size()*sizeof(uint16_t)+p->values.size()*sizeof(float);
             return sizeof(float);
         }
     };
@@ -175,6 +221,7 @@ public:
     static Field build(const cv::Mat1b& a,int workSide=1024,size_t fullScratchBudget=16*1024*1024){
         CV_Assert(!a.empty()&&workSide>=side&&workSide%side==0);
         Field field(a.size());
+        DictionaryScratch dictionary;
         // With no zero pixels OpenCV uses a constant sentinel. Ask OpenCV for
         // that value and represent it without allocating a full distance map.
         if(static_cast<size_t>(cv::countNonZero(a))==a.total()){
@@ -190,7 +237,7 @@ public:
             cv::Mat1f d;cv::distanceTransform(a,d,cv::DIST_L2,cv::DIST_MASK_PRECISE);
             for(int y=0;y<a.rows;y+=side)for(int x=0;x<a.cols;x+=side){
                 const cv::Rect r(x,y,std::min(side,a.cols-x),std::min(side,a.rows-y));
-                field.tile(y,x).encode(d(r));
+                field.tile(y,x).encode(d(r),dictionary);
             }
             return field;
         }
@@ -216,7 +263,7 @@ public:
             }
             for(int y=core.y;y<core.br().y;y+=side)for(int x=core.x;x<core.br().x;x+=side){
                 const cv::Rect r(x,y,std::min(side,a.cols-x),std::min(side,a.rows-y));
-                field.tile(y,x).encode(local(r-roi.tl()));
+                field.tile(y,x).encode(local(r-roi.tl()),dictionary);
             }
         }
         return field;

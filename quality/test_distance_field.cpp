@@ -54,5 +54,11 @@ int main() {
         for(int y=0;y<area.rows;++y){const auto* p=source.row(y);std::copy(p,p+area.cols,streamed.ptr<uchar>(y));}
         equal(streamed,core,"source-mask tiled core differs");
     }
+    // This strip contains >255 squared-distance values, yet each 128-cell
+    // tile has only 128 distinct values: a local dictionary can represent it.
+    cv::Mat1b ramp(64,256,uchar(255));ramp.col(0).setTo(0);
+    cv::Mat1f rampRef;cv::distanceTransform(ramp,rampRef,cv::DIST_L2,cv::DIST_MASK_PRECISE);
+    auto rampField=compact_distance::Field::build(ramp);
+    equal(rampField.materialize({0,0,ramp.cols,ramp.rows}),rampRef,"dictionary strip differs");
     std::cout<<"300 random/large exact EDT/crop/core/streamed component comparisons\n";
 }

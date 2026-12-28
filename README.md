@@ -415,11 +415,18 @@ a large working occupancy raster is also packed into one bit per cell
 after the exact distance transform; the owned dense raster is then freed.
 The ROS input path retains its existing message and mask interface.
 
+For large preprocessing maps, run components can prove the same dominant
+external contour using a strict lower bound from fully foreground 2×2 pixel
+squares and upper bounds from the other component bounding boxes.
+When this proves a unique winner, cropping uses its exact bounding box
+without raster copies; ambiguous cases use the original contour selection.
+
 ### Compact distance field
 
 The precise Euclidean distance field uses 128 by 128 storage tiles.
 Each tile stores a constant, an exact 8-bit or 16-bit squared-distance
-raster, or exact float32 values when a narrower representation cannot
+raster, a byte-indexed dictionary of at most 256 exact local distances,
+or exact float32 values when a narrower representation cannot
 reproduce the original. The integer forms decode through a square-root
 lookup table without changing the original float value.
 
