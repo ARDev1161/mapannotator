@@ -50,6 +50,8 @@ set(PREPARING_SRC
 )
 
 set(SEGMENTATION_SRC
+    segmentation/grouped_frontier.cpp
+    segmentation/grouped_frontier_api.hpp
     segmentation/endpoints.h
     segmentation/segmentation.hpp segmentation/segmentation.cpp
     segmentation/labelmapping.hpp

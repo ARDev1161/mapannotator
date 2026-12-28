@@ -17,7 +17,7 @@
 #include "mapgraph/zone_graph_draw.hpp"
 #include "segmentation/endpoints.h"
 #include "segmentation/clearance_growth.hpp"
-#include "segmentation/grouped_frontier.hpp"
+#include "segmentation/grouped_frontier_api.hpp"
 #include "segmentation/component_roi.hpp"
 #include "segmentation/run_components.hpp"
 #include "segmentation/dense_label_grid.hpp"
@@ -506,7 +506,7 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
   };
   if constexpr (hybrid) {
     if(clearance_growth::useGroupedQueue(lab.total()))
-      clearance_growth::growGroupedHybrid(lab,freeMask,dist);
+      clearance_growth::growGroupedQueue(lab,freeMask,dist);
     else clearance_growth::growOnGrid(lab,freeMask,dist);
   }else clearance_growth::growByPathClearance(lab.mat(),freeMask,dist);
   lab.finishGrowth();

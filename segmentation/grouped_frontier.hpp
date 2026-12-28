@@ -11,19 +11,6 @@
 #include <opencv2/core.hpp>
 
 namespace clearance_growth {
-inline bool useGroupedQueue(size_t cells){
-    // Preserve the existing indexed heap on smaller rasters, where group
-    // metadata is not amortized. Explicit override is for controlled tests
-    // and deployments that have measured their own geometry.
-    constexpr size_t groupedThreshold=128U*1024U*1024U;
-    bool grouped=cells>=groupedThreshold;
-    if(const char* mode=std::getenv("MAPANNOTATOR_GROUPED_QUEUE")){
-        if(mode[0]=='0'&&mode[1]=='\0')grouped=false;
-        if(mode[0]=='1'&&mode[1]=='\0')grouped=true;
-    }
-    return grouped;
-}
-
 // Exact grouped queue for the 16-bit hybrid store. Store the
 // priority pair once per bucket, rather than once per pixel. Keep a distinct
 // full offer comparator. Strict priority layers can be finalized as a group.
