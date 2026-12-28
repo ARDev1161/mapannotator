@@ -235,8 +235,9 @@ cv::Mat Segmentation::removeSmallConnectedComponents(const cv::Mat& src, const s
         default:     trueValue = 1.0; break;
     }
 
-    // Приводим бинарную маску (0/255) к типу исходного изображения.
-    // Для этого масштабируем значение 255 до trueValue.
+    // An 8-bit source already has the exact result format (0/255).
+    if (src.type() == CV_8U) return result_mask;
+    // Convert only when the original data type genuinely differs.
     cv::Mat result;
     result_mask.convertTo(result, src.type(), trueValue / 255.0);
 

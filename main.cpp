@@ -172,16 +172,18 @@ int main(int argc, char** argv) try
     const auto sourceMap = mapInfo;
 
     if (aligned.empty())
-        aligned = raw8u.clone();
+        aligned = raw8u; // read-only alias: no alignment was performed
     showMatDebug("aligned Map", aligned);
 
     // Этап денойзинга
-    cv::Mat out;
     auto [rank, cropInfo] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                     segmenterConfig.denoiseConfig,
                                                                     mapInfo.resolution);
+#if defined(SHOW_DEBUG_IMAGES) || defined(MAPANNOTATOR_QUALITY_TRACE)
+    cv::Mat out;
     rank.convertTo(out, CV_8U, 255);
     showMatDebug("Denoised Map", out);
+#endif
 
     // Настройка параметров сегментации
     SegmentationParams segParams;
@@ -204,7 +206,9 @@ int main(int argc, char** argv) try
         rank = std::move(detached->rank);
         labels = std::move(detached->labels);
         zones = std::move(detached->zones);
+#if defined(SHOW_DEBUG_IMAGES) || defined(MAPANNOTATOR_QUALITY_TRACE)
         rank.convertTo(out, CV_8U, 255);
+#endif
     } else {
         zones = segmentByNormalizedClearance(rank, labels, segParams);
     }

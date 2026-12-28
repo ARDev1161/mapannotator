@@ -398,3 +398,10 @@ This does not introduce independent segmentation at tile boundaries.
 The current growth-label raster is still dense. The compact distance
 field reduces its neighboring buffers but does not, by itself, make
 the complete segmentation pipeline independent of map dimensions.
+
+The pipeline shares read-only raster views when alignment is disabled or
+the transformation is an identity, and uses an ROI view before the
+independent gray-island output. Debug-only raster copies are not allocated
+in the production CLI. Zone visualization uses a single BGR output buffer;
+the ROS node renders into its image message's storage and swaps channels
+in place before publication. The published RGB pixels are unchanged.

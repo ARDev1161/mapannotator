@@ -60,4 +60,4 @@ if __name__ == "__main__":
     calls = MARK.findall(source)
     if len(calls) != 1:
         raise SystemExit("CLI changed: review quality instrumentation anchor")
-    a.output.write_text(source.replace(calls[0], calls[0] + DUMP))
+    a.output.write_text("#define MAPANNOTATOR_QUALITY_TRACE 1\n" + source.replace(calls[0], calls[0] + DUMP))

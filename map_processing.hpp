@@ -98,4 +98,10 @@ cv::Mat renderZonesOverlay(const std::vector<ZoneMask> &zones,
                            const Segmentation::CropInfo &cropInfo,
                            double alpha = 0.65);
 
+/** Write an exact BGR overlay into an existing caller-owned buffer when its size/type match. */
+void renderZonesOverlayInto(const std::vector<ZoneMask> &zones,
+                           const cv::Mat &baseImage,
+                           const Segmentation::CropInfo &cropInfo,
+                           cv::Mat &out, double alpha = 0.65);
+
 #endif // MAP_PROCESSING_HPP

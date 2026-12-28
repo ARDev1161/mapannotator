@@ -216,7 +216,8 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                        cv::Mat *vis_out = nullptr,
                                        std::vector<AgentZoneInfo> *agent_zones_out = nullptr,
                                        int chain_method = cv::CHAIN_APPROX_SIMPLE,
-                                       const zone_filters::Pipeline *zoneFilters = nullptr, bool graphFiles = true)
+                                       const zone_filters::Pipeline *zoneFilters = nullptr, bool graphFiles = true,
+                                       std::vector<uint8_t> *imageBuffer = nullptr)
 {
     // The OccupancyGrid conversion already supplied an 8-bit matrix.
     const cv::Mat1b raw8u = raw;
@@ -226,7 +227,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                                        aligned,
                                                        cfg.alignmentConfig);
     if (aligned.empty())
-        aligned = raw8u.clone();
+        aligned = raw8u; // read-only alias: no alignment was performed
     // Full raw-raster frame; recoverEnclosures below works on the unrotated map.
     const auto sourceMap = mapInfo;
 
@@ -234,8 +235,11 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                                                 cfg.denoiseConfig,
                                                                 mapInfo.resolution);
 
-    cv::Mat1b binaryDilated = erodeBinary(rank, cfg.dilateConfig.kernelSize,
-                                          cfg.dilateConfig.iterations);
+    // The eroded map is only consumed by tracking. Without tracking, all
+    // downstream consumers need just its dimensions and can share rank.
+    cv::Mat1b binaryDilated = snapshot
+        ? cv::Mat1b(erodeBinary(rank, cfg.dilateConfig.kernelSize, cfg.dilateConfig.iterations))
+        : cv::Mat1b(rank);
 
     LabelsInfo labels;
     std::vector<ZoneMask> zones;
@@ -243,8 +247,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     p.resolution = mapInfo.resolution;
     // Segment the undilated map; keep the eroded map for the existing
     // tracking recovery and downstream output paths.
-    cv::Mat1b freeMap;
-    rank.convertTo(freeMap, CV_8U);
+    const cv::Mat1b freeMap = rank; // generateDenoisedAlone returns CV_8U.
     // Separate, fully observed rooms: the crop keeps only the largest one,
     // so recover the others first (a no-op on ordinary maps).
     auto detached = disconnected_rooms::recover(raw8u, raw_unknown, freeMap,
@@ -286,7 +289,15 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     cv::Mat baseImage = aligned.empty() ? cv::Mat(raw) : aligned;
     if (baseImage.channels() > 1)
         cv::cvtColor(baseImage, baseImage, cv::COLOR_BGR2GRAY);
-    cv::Mat vis = renderZonesOverlay(zones, baseImage, crop, 0.65);
+    cv::Mat vis;
+    if (imageBuffer) {
+        const int width = baseImage.cols - crop.left - crop.right;
+        const int height = baseImage.rows - crop.top - crop.bottom;
+        CV_Assert(width > 0 && height > 0);
+        imageBuffer->resize(static_cast<size_t>(width) * height * 3);
+        vis = cv::Mat(height, width, CV_8UC3, imageBuffer->data());
+    }
+    renderZonesOverlayInto(zones, baseImage, crop, vis, 0.65);
     mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
     unknown_preview::restore(vis, raw_unknown, alignmentAngle,
                              {crop.left, crop.top, vis.cols, vis.rows});
@@ -501,6 +512,7 @@ private:
             seg_params_.seedClearancePx = seed_clearance_m_ / mapInfo.resolution;
 
         cv::Mat vis;
+        sensor_msgs::msg::Image img_msg;
         std::vector<AgentZoneInfo> agent_zones;
         std::string pddl;
         try {
@@ -509,7 +521,7 @@ private:
                                               seg_params_,
                                               start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, &vis,
                                               &agent_zones,
-                                              chain_approx_method_, &zone_filters_, graph_files_);
+                                              chain_approx_method_, &zone_filters_, graph_files_, &img_msg.data);
             if (tracking_) {
                 candidate.save();
                 state_ = std::move(candidate);
@@ -531,20 +543,19 @@ private:
         out.data = pddl;
         pddl_pub_->publish(out);
 
-        cv::Mat rgb_vis;
-        if (vis.channels() == 3) {
-            cv::cvtColor(vis, rgb_vis, cv::COLOR_BGR2RGB);
-        } else {
-            rgb_vis = vis;
+        // vis is a non-owning BGR view of img_msg.data. Swap channels in
+        // place after any GUI display rather than allocating RGB and copying
+        // its full raster into the ROS message.
+        CV_Assert(vis.type() == CV_8UC3 && vis.data == img_msg.data.data());
+        for (int y = 0; y < vis.rows; ++y) {
+            auto *row = vis.ptr<cv::Vec3b>(y);
+            for (int x = 0; x < vis.cols; ++x) std::swap(row[x][0], row[x][2]);
         }
-
-        sensor_msgs::msg::Image img_msg;
         img_msg.header = msg->header;
-        img_msg.height = rgb_vis.rows;
-        img_msg.width = rgb_vis.cols;
+        img_msg.height = vis.rows;
+        img_msg.width = vis.cols;
         img_msg.encoding = "rgb8";
-        img_msg.step = static_cast<sensor_msgs::msg::Image::_step_type>(rgb_vis.step);
-        img_msg.data.assign(rgb_vis.datastart, rgb_vis.dataend);
+        img_msg.step = static_cast<sensor_msgs::msg::Image::_step_type>(vis.step);
         segmentation_pub_->publish(img_msg);
 
         publishRcAgentZones(agent_zones);

@@ -201,13 +201,8 @@ double MapPreprocessing::findAlignmentAngle(const cv::Mat& grayscale, const Alig
     return angle_deg;
 }
 
-cv::Mat MapPreprocessing::unknownRegionsDissolution(const cv::Mat& src,
-                          int kernelSize,
-                          int maxIter) // «предохранитель» от бесконечности
+static cv::Mat unknownRegionsDissolutionImpl(const cv::Mat& src, bool copyUnchanged)
 {
-    CV_UNUSED(maxIter); // оставлен для совместимости сигнатуры
-    CV_UNUSED(kernelSize);
-
     showMatDebug("raw src", src);
 
     CV_Assert(src.type() == CV_8UC1);
@@ -235,7 +230,7 @@ cv::Mat MapPreprocessing::unknownRegionsDissolution(const cv::Mat& src,
         showMatDebug("Gray", (src > BLACK) & (src < WHITE));
     }
 #endif
-    if (grayCount == 0) return src.clone();
+    if (grayCount == 0) return copyUnchanged ? src.clone() : src;
     if (!hasBlack || !hasWhite) {
         const uchar value = hasBlack ? 0 : hasWhite ? 254 : GRAY;
         cv::Mat dst(src.size(), CV_8UC1, cv::Scalar(value));
@@ -273,6 +268,13 @@ cv::Mat MapPreprocessing::unknownRegionsDissolution(const cv::Mat& src,
     }
     showMatDebug("dst", scratch);
     return scratch;
+}
+
+cv::Mat MapPreprocessing::unknownRegionsDissolution(const cv::Mat& src, int kernelSize, int maxIter)
+{
+    CV_UNUSED(kernelSize);
+    CV_UNUSED(maxIter);
+    return unknownRegionsDissolutionImpl(src, true);
 }
 
 // Удаляет "серые островки" – области неизвестных пикселей,
@@ -360,7 +362,7 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     double mapResolution) {
 
     // Устраняем серые (неизвестные) зоны перед дальнейшей обработкой
-    cv::Mat preprocessed = unknownRegionsDissolution(raw);
+    cv::Mat preprocessed = unknownRegionsDissolutionImpl(raw, false);
 #ifdef SHOW_DEBUG_IMAGES
     if (!isHeadlessMode()) {
         cv::Mat out;
@@ -404,15 +406,20 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
 
     // Освобождаем память, если необходимо.
     // Обрезаем исходное изображение до ROI.
-    cv::Mat rank = Segmentation::cropBackground(preprocessed, cropInfo);
+    // removeGrayIslands reads its input and produces an independent output.
+    // Crop by view, rather than cloning an entire intermediate image.
+    const cv::Rect crop(cropInfo.left, cropInfo.top,
+                         preprocessed.cols-cropInfo.left-cropInfo.right,
+                         preprocessed.rows-cropInfo.top-cropInfo.bottom);
+    cv::Mat rank = removeGrayIslands(preprocessed(crop));
     preprocessed.release();
-    rank = removeGrayIslands(rank);
 
     // Применяем бинаризацию для удаления шума.
-    rank = makeBinary(rank, config.binaryThreshold * 255, 255);
+    cv::threshold(rank, rank, config.binaryThreshold * 255, 255, cv::THRESH_BINARY);
 
-    // Инвертируем изображение.
-    rank = makeInvert(rank);
+    // The gray-island output is owned by rank; threshold and inversion can
+    // overwrite that 8-bit buffer directly.
+    cv::bitwise_not(rank, rank);
     auto toPixels = [mapResolution](double areaM2) {
         if (areaM2 <= 0.0 || mapResolution <= 0.0)
             return 0;
@@ -474,12 +481,12 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     }
     originalCropObstacles.release();
     // Инвертируем снова.
-    rank = makeInvert(rank);
+    cv::bitwise_not(rank, rank);
     // Удаляем маленькие компоненты (внутри).
     rank = Segmentation::removeSmallConnectedComponents(rank, "fixed", compInMinSizePx, 4, false);
 
     // Финальная бинаризация.
-    rank = makeBinary(rank, config.rankBinaryThreshold);
+    cv::threshold(rank, rank, config.rankBinaryThreshold, 1, cv::THRESH_BINARY);
     return { rank, cropInfo };
 }
 
@@ -489,7 +496,10 @@ double MapPreprocessing::mapAlign(const cv::Mat &raw, cv::Mat &out, const Alignm
     if (config.enable) {
         // Находим угол выравнивания с помощью MapAlignment.
         alignmentAngle = MapPreprocessing::findAlignmentAngle(raw, config);
-        out = MapPreprocessing::rotateImage(raw, alignmentAngle);
+        if (alignmentAngle == 0.0)
+            out = raw; // exactly the identity transform; consumers are read-only
+        else
+            out = MapPreprocessing::rotateImage(raw, alignmentAngle);
     }
 
     return alignmentAngle;

@@ -18,6 +18,7 @@
 #include "segmentation/clearance_growth.hpp"
 #include "segmentation/component_roi.hpp"
 #include "segmentation/compact_distance.hpp"
+#include "segmentation/zone_overlay.hpp"
 #include "segmentation/zone_adjacency.hpp"
 #include "segmentation/zoneclassifier.h"
 #include "utils.hpp"
@@ -224,31 +225,24 @@ static cv::Vec3b labelColor(int label) {
                    rng.uniform(60, 255));
 }
 
+void renderZonesOverlayInto(const std::vector<ZoneMask> &zones,
+                           const cv::Mat &baseImage,
+                           const Segmentation::CropInfo &cropInfo,
+                           cv::Mat &out, double alpha) {
+  CV_Assert(!baseImage.empty());
+  const cv::Rect roi(cropInfo.left, cropInfo.top,
+               baseImage.cols - cropInfo.left - cropInfo.right,
+               baseImage.rows - cropInfo.top - cropInfo.bottom);
+  zone_overlay::render(zones, baseImage, roi, alpha, labelColor, out);
+}
+
 cv::Mat renderZonesOverlay(const std::vector<ZoneMask> &zones,
                            const cv::Mat &baseImage,
                            const Segmentation::CropInfo &cropInfo,
                            double alpha) {
-  CV_Assert(!baseImage.empty());
-
-  const cv::Rect roi(cropInfo.left, cropInfo.top,
-               baseImage.cols - cropInfo.left - cropInfo.right,
-               baseImage.rows - cropInfo.top - cropInfo.bottom);
-  CV_Assert(roi.width > 0 && roi.height > 0);
-  // Convert only the visible crop; the input is never modified.
-  cv::Mat roiView;
-  if (baseImage.channels() == 1)
-    cv::cvtColor(baseImage(roi), roiView, cv::COLOR_GRAY2BGR);
-  else
-    roiView = baseImage(roi);
-  cv::Mat tinted = roiView.clone();
-
-  cv::Mat3b tintedImage = tinted;
-  for (const auto &zone : zones)
-    zone.paint(tintedImage, labelColor(zone.label));
-
-  alpha = std::clamp(alpha, 0.0, 1.0);
-  cv::addWeighted(roiView, 1.0 - alpha, tinted, alpha, 0.0, tinted);
-  return tinted;
+  cv::Mat out;
+  renderZonesOverlayInto(zones, baseImage, cropInfo, out, alpha);
+  return out;
 }
 
 //--------------------------------------------------------------------------
