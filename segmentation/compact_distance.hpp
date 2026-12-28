@@ -83,6 +83,22 @@ class Field {
                 default:return base[(y&mask)*std::min(block,width-(x&~mask))+(x&mask)];
             }
         }
+        template<class Out,class Decode>
+        void copyRow(int y,int x,int n,Out* dst,Decode decode)const {
+            while(n){
+                const int localX=x&mask, localY=y&mask;
+                const int count=std::min(n,block-localX);
+                const uint16_t desc=index[size_t(y>>shift)*blockCols+(x>>shift)];
+                const T* base=values.data()+(desc&offsetMask);
+                switch(desc>>14){
+                    case 1:std::fill_n(dst,count,decode(base[0]));break;
+                    case 3:std::fill_n(dst,count,decode(base[localY]));break;
+                    case 0:base+=localY*std::min(block,width-(x&~mask));[[fallthrough]];
+                    case 2:for(int k=0;k<count;++k)dst[k]=decode(base[localX+k]);break;
+                }
+                x+=count;dst+=count;n-=count;
+            }
+        }
         size_t payload()const{return index.size()*sizeof(uint16_t)+values.size()*sizeof(T);}
     };
     using Axis8=AxisValues<uint8_t>;
@@ -192,11 +208,11 @@ class Field {
                 const auto* s=p->indices.data()+i;
                 for(int k=0;k<n;++k)dst[k]=p->values[s[k]];
             } else if(auto p=std::get_if<Axis8>(&data)){
-                for(int k=0;k<n;++k)dst[k]=lut[p->at(y,x+k)];
+                p->copyRow(y,x,n,dst,[&](auto q){return lut[q];});
             } else if(auto p=std::get_if<Axis16>(&data)){
-                for(int k=0;k<n;++k)dst[k]=lut[p->at(y,x+k)];
+                p->copyRow(y,x,n,dst,[&](auto q){return lut[q];});
             } else if(auto p=std::get_if<AxisIndexed8>(&data)){
-                for(int k=0;k<n;++k)dst[k]=p->values[p->indices.at(y,x+k)];
+                p->indices.copyRow(y,x,n,dst,[&](auto i){return p->values[i];});
             } else if(auto p=std::get_if<F32>(&data))
                 std::copy_n(p->data()+i,n,dst);
             else
@@ -221,11 +237,11 @@ class Field {
                 const auto* s=p->indices.data()+i;
                 for(int k=0;k<n;++k)dst[k]=p->squared[s[k]];
             } else if(auto p=std::get_if<Axis8>(&data)){
-                for(int k=0;k<n;++k)dst[k]=p->at(y,x+k);
+                p->copyRow(y,x,n,dst,[](auto q){return q;});
             } else if(auto p=std::get_if<Axis16>(&data)){
-                for(int k=0;k<n;++k)dst[k]=p->at(y,x+k);
+                p->copyRow(y,x,n,dst,[](auto q){return q;});
             } else if(auto p=std::get_if<AxisIndexed8>(&data)){
-                for(int k=0;k<n;++k)dst[k]=p->squared[p->indices.at(y,x+k)];
+                p->indices.copyRow(y,x,n,dst,[&](auto i){return p->squared[i];});
             } else {
                 float c=std::get<float>(data);
                 std::fill_n(dst,n,static_cast<uint16_t>(c*c+.5f));
@@ -355,7 +371,7 @@ struct View {
 // pixels in each coordinate. The exact halo guarantees no artificial seam.
 struct CoreScratch {
     cv::Mat1b wall;
-    cv::Mat1w w16,grown16,d16;
+    cv::Mat1w w16,grown16,d16,keep16;
     cv::Mat1f w32,grown32;
 };
 
@@ -363,6 +379,8 @@ inline void coreTile(const Field& field,cv::Rect global,const cv::Mat1b& area,
                      cv::Rect tile,int steps,double ratio,const cv::Mat& kernel,
                      CoreScratch& scratch,cv::Mat1b output) {
     CV_Assert(output.size()==tile.size());
+    // A tile with no traversable cells has an empty core.
+    if(cv::countNonZero(area(tile))==0){output.setTo(0);return;}
     const int halo=steps*2;
     auto& wall=scratch.wall;
     auto& w16=scratch.w16;auto& grown16=scratch.grown16;auto& d16=scratch.d16;
@@ -376,9 +394,17 @@ inline void coreTile(const Field& field,cv::Rect global,const cv::Mat1b& area,
         // Maxima are monotone under squaring, so integer dilation yields
         // exactly the same winning distance value. Decode only when
         // applying the original floating-point threshold.
-        w16.setTo(0,wall);
+        const bool hasWall=cv::countNonZero(wall)!=0;
+        if(hasWall){
+            // A 16-bit all-one/zero mask preserves the exact integer
+            // distance maxima and enables SIMD AND instead of masked copies.
+            wall.convertTo(scratch.keep16,CV_16U,-257.,65535.);
+            cv::bitwise_and(w16,scratch.keep16,w16);
+        }
         for(int i=0;i<steps;++i){
-            cv::dilate(w16,grown16,kernel);grown16.setTo(0,wall);std::swap(w16,grown16);
+            cv::dilate(w16,grown16,kernel);
+            if(hasWall)cv::bitwise_and(grown16,scratch.keep16,grown16);
+            std::swap(w16,grown16);
         }
         CV_Assert(field.materializeSquared(tile+global.tl(),d16));
         const auto& lut=roots();

@@ -84,10 +84,14 @@ inline void growOnGrid(Grid &labels, const Area &area,
             chunks[idx >> chunkShift].positions[frontier[i].slot()] = int(i);
         } else setAt(idx, -static_cast<int>(i + 1));
     };
+    // The comparator is a total order (the pixel index breaks every tie).
+    // A 4-ary indexed heap preserves the exact popped item sequence while
+    // reducing the number of moves and chunk-position updates per sift.
+    constexpr size_t arity=Grid::is_hybrid?4:2;
     auto siftUp = [&](size_t pos) {
         Item item = frontier[pos];
         while (pos > 0) {
-            const size_t parent = (pos - 1) / 2;
+            const size_t parent = (pos - 1) / arity;
             if (!(frontier[parent] < item)) break;
             frontier[pos] = frontier[parent];
             index(pos);
@@ -125,13 +129,20 @@ inline void growOnGrid(Grid &labels, const Area &area,
         if (!frontier.empty()) {
             size_t pos = 0, child = 1;
             while (child < frontier.size()) {
-                if (child + 1 < frontier.size() && frontier[child] < frontier[child + 1])
-                    ++child;
-                if (!(last < frontier[child])) break;
-                frontier[pos] = frontier[child];
+                size_t best=child;
+                if constexpr(arity==2){
+                    if (child + 1 < frontier.size() && frontier[child] < frontier[child + 1])
+                        ++best;
+                }else{
+                    const size_t end=std::min(child+arity,frontier.size());
+                    for(size_t i=child+1;i<end;++i)
+                        if(frontier[best]<frontier[i])best=i;
+                }
+                if (!(last < frontier[best])) break;
+                frontier[pos] = frontier[best];
                 index(pos);
-                pos = child;
-                child = pos * 2 + 1;
+                pos = best;
+                child = pos * arity + 1;
             }
             frontier[pos] = last;
             index(pos);
@@ -166,6 +177,7 @@ inline void growOnGrid(Grid &labels, const Area &area,
 // Existing matrix users share the same priority and frontier implementation.
 template<class Label> struct MatGridAccess {
     using value_type=Label;
+    static constexpr bool is_hybrid=false;
     cv::Mat_<Label>& data;
     Label* linear;
     explicit MatGridAccess(cv::Mat_<Label>& m):data(m),linear(m.isContinuous()?m.template ptr<Label>():nullptr){}

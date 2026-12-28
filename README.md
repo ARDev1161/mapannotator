@@ -404,7 +404,9 @@ blockwise run-length label store: untouched blocks require only an index,
 active blocks may use dense 16-bit labels, and completed blocks are
 compressed into constant/RLE intervals. The priority queue still compares
 the original per-pixel path clearance, depth, zone ID, and pixel index.
-A capacity overflow falls back to the exact 32-bit implementation.
+A capacity overflow falls back to the exact 32-bit implementation. For the
+large-map label store, the indexed frontier uses a four-child heap with the
+same total priority order; normal-size maps retain the binary heap.
 For benchmarking or deployment, set `MAPANNOTATOR_HYBRID_LABELS=1` to force
 the hybrid store or `MAPANNOTATOR_HYBRID_LABELS=0` to keep the contiguous path.
 
@@ -443,7 +445,10 @@ lookup table without changing the original float value. Regular integer or
 dictionary tiles can additionally encode each 8-by-8 micro-tile as a
 constant, a horizontal or vertical value sequence, or its full raster.
 The representation is selected only if it reduces payload by at least 15%;
-all lookups and materialization retain the original exact distance.
+all lookups and materialization retain the original exact distance. Fixed-axis
+rows decode in contiguous micro-tile spans. Integer core dilation uses a
+precomputed all-one/zero mask to apply the same wall constraint by bitwise
+AND, and fully occupied core tiles skip dilation.
 
 For larger maps, the EDT is computed in windows with adaptive halos:
 a window is accepted only when every distance in its core is no greater
