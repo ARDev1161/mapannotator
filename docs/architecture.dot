@@ -16,16 +16,17 @@ digraph Architecture {
         color="#d3f9d8";
         align [label="MapPreprocessing::mapAlign\n(alignment)"];
         denoise [label="MapPreprocessing::generateDenoisedAlone\n(denoise & crop)"];
-        morph [label="Binary dilation / erosion\n(utils.hpp)"];
+
     }
 
     subgraph cluster_seg {
         label="Сегментация";
         style=filled;
         color="#ffe3e3";
-        downsample [label="Downsample seeds\n(generateDownsampleSeeds)", fillcolor="#ffdab3", color="#f08c00"];
-        legacy [label="Legacy seeds\n(LabelMapping + Gaussian sweep)", fillcolor="#ffd6e0", color="#d6336c"];
-        post [label="Zone post-processing\nattach/merge + keep centroid", fillcolor="#ffe8cc", color="#f08c00"];
+        dist [label="Euclidean distance transform + local maxima"];
+        core [label="Normalized clearance cores"];
+        grow [label="Bottleneck-priority first growth"];
+        post [label="Merge small / local secondary split\nZone masks + centroids"];
     }
 
     subgraph cluster_graph {
@@ -47,9 +48,7 @@ digraph Architecture {
 
     pgm -> align;
     ros -> align;
-    align -> denoise -> morph;
-    morph -> downsample -> post;
-    morph -> legacy -> post;
+    align -> denoise -> dist -> core -> grow -> post;
     post -> graphbuild -> classify;
     classify -> pddl;
     classify -> viz;

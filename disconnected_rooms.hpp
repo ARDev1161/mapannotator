@@ -87,28 +87,19 @@ inline std::optional<Recovery> recover(
     result.labels.centroidLabels = cv::Mat1i::zeros(bounds.size());
     for (const auto& room : rooms) {
         const cv::Rect roi = room - bounds.tl();
-        // Run the existing segmenter in the same local frame as a complete
-        // one-room crop. Do not let Gaussian growth bridge independent rooms.
+        // Each component has already been proven to be a completely observed
+        // rectangle with an occupied rim. No segmentation or dilation is needed.
+        // This is the same rounded binary-mask centroid as the old one-zone
+        // Gaussian recovery, including even dimensions.
         const cv::Point local_center(roi.width / 2, roi.height / 2);
-        const cv::Mat1b local_rank(roi.size(), uchar(1));
-        LabelsInfo local;
-        local.numLabels = 2;
-        local.centroids.emplace(1, local_center);
-        local.centroidLabels = cv::Mat1i::zeros(roi.size());
-        local.centroidLabels(local_center) = 1;
-        const auto local_zones = segmentByGaussianThreshold(local_rank, local, params);
-        if (local_zones.size() != 1 ||
-            cv::countNonZero(local_zones.front().mask) != roi.area() ||
-            local.centroids.size() != 1 || local.centroids.count(1) != 1)
-            return std::nullopt;
         const int id = static_cast<int>(result.zones.size()) + 1;
-        const cv::Point center = local.centroids.at(1) + roi.tl();
+        const cv::Point center = local_center + roi.tl();
         result.labels.centroids.emplace(id, center);
         result.labels.centroidLabels(center) = id;
         ZoneMask zone;
         zone.label = id;
         zone.mask = cv::Mat1b::zeros(bounds.size());
-        local_zones.front().mask.copyTo(zone.mask(roi));
+        zone.mask(roi).setTo(255);
         result.rank(roi).setTo(1);
         result.zones.emplace_back(std::move(zone));
     }

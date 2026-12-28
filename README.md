@@ -22,12 +22,10 @@
 1. Источники карты: из файла `PGM` (+ `map.yaml`) или из ROS 2.
 2. Предобработка (`preparing/`, `utils.hpp`): выравнивание стен, денойзинг,
    морфология.
-3. Сегментация (`segmentation/`, `map_processing.cpp`):
-   - **Downsample seeds** (`generateDownsampleSeeds`) — новый точный режим с
-     трекингом рождения/смерти семян;
-   - **Legacy seeds** (`LabelMapping` + Gaussian sweep) — быстрый режим;
-   в обоих случаях выполняются общие шаги прилипания пикселей и
-   `keepCentroidComponent`.
+3. Сегментация: нормализованный клиренс, ядра по карте расстояний,
+   рост зон по минимальному клиренсу пути, слияние малых зон и локальное
+   повторное разделение больших. Отдельные полностью наблюдаемые
+   прямоугольные комнаты восстанавливаются по свободным пикселям.
 4. Построение графа (`mapgraph/`): расчет смежности, преобразование пикселей в
    мировые координаты, классификация правилом (`ZoneClassifier`).
 5. Выходы (`pddl/`, `visualization.hpp`, `ros2_node.cpp`): PDDL, визуализация и
@@ -40,48 +38,29 @@
 1. Чтение карты и метаданных (`map.yaml` → `MapInfo`).
 2. Выравнивание и детектирование доминирующих стен (`MapPreprocessing::mapAlign`).
 3. Удаление шума + кадрирование (`generateDenoisedAlone`).
-4. Семантическая обработка препятствий (диляция/эрозия `erodeBinary`).
-5a. Генерация семян через down-sampling + отслеживание birth/death.
-5b. (Альтернатива) Семена из `LabelMapping` + Gaussian sweep.
-6. Постобработка: сохранение компоненты с центроидом, прилипания пикселей,
-   слияние «одиноких» областей.
+4. Карта евклидовых расстояний до препятствий.
+5. Ядра и первоначальный рост по клиренсу пути.
+6. Слияние малых зон, локальное разделение больших, центроиды.
 7. Построение графа смежности и перевод координат в метрическое пространство.
 8. Семантическая классификация правилом (`ZoneClassifier`, `config/rules.yaml`).
 9. Генерация PDDL и визуализаций (`PDDLGenerator`, `colorizeSegmentation`).
 
-## Точный режим сегментации
+## Режим сегментации
 
-В ветке `feature/downsample-segmentation` реализован «точный» режим,
-использующий многократное даун-сэмплирование свободного пространства и трекинг
-семян, вдохновлённый работой Sharif et al. (arXiv:2303.13798). Новые семена
-генерируются функцией `generateDownsampleSeeds`, после чего выполняются
-стандартные шаги прилипания пикселей и очистки (см. `map_processing.cpp`). Диаграмма
-ниже показывает, как ветки Map Annotator и статьи делят общие блоки пайплайна:
+Единственный рабочий алгоритм — clearance.
+Legacy Gaussian сохранён в [архивной ветке archive/gaussian-legacy](https://github.com/ARDev1161/mapannotator/tree/archive/gaussian-legacy)
+на коммите [4474c71](https://github.com/ARDev1161/mapannotator/commit/4474c71af5b5a96f41c305f9cf715249c2866d3c)
+для воспроизводимости исследований. Он не является точной реализацией статьи Sharif et al.
 
-![Сравнение пайплайнов](docs/architecture_comparison.png)
+Удалите MAPANNOTATOR_METHOD=gaussian или замените на clearance;
+для ROS 2 используйте segmentation.method: clearance. Старые названия
+алгоритмов теперь отклоняются с диагностикой, а не молча переключаются.
+Параметры segmentation.max_iter, segmentation.sigma_step и
+segmentation.threshold больше не применяются. Параметры восстановления
+контуров, seed_clearance_m/seed_clearance_px, сохранены.
 
-Ключевые параметры точного режима:
-
-- `SegmentationParams::useDownsampleSeeds` — переключение между точным и
-  «наследуемым» быстрым алгоритмом;
-- `DownsampleSeedsConfig` (`sigmaStart`, `sigmaStep`, `maxIter`,
-  `threshold`, `backgroundKernel`) — управляют фильтрацией и
-  детекцией рождения/смерти семян;
-- ROS-параметры `segmentation.use_downsample_seeds`,
-  `segmentation.downsample_sigma_start`, `segmentation.background_kernel`
-  позволяют менять режим без пересборки. Отдельный параметр
-  `segmentation.seed_clearance_m` (или `segmentation.seed_clearance_px`)
-  задаёт допустимый зазор до препятствий при выборе семян.
-
-При включённом режиме итоговые зоны используют «листья» иерархии семян,
-что заметно уменьшает пере- и недо-сегментацию длинных коридоров.
-
-Файлы `docs/architecture.dot` и `docs/semantic_actions.dot` можно отредактировать
-и пересобрать изображения командой:
-
-```bash
-dot -Tpng docs/<diagram>.dot -o docs/<diagram>.png
-```
+Историческое [сравнение со статьёй](docs/comparison_2303_vs_mapannotator.md)
+относится к прежней реализации и не описывает рабочий алгоритм.
 
 ## Dependencies
 
@@ -132,14 +111,15 @@ and creates visual previews of the computed zones.
     `denoise.comp_in_min_area_m2`;
   - `dilate.kernel_size`, `dilate.iterations`;
   - `alignment.enable`;
-  - `segmentation.max_iter`, `segmentation.sigma_step`,
-    `segmentation.threshold` — управляют как наследуемым,
-    так и точным режимом;
-  - `segmentation.use_downsample_seeds`, `segmentation.downsample_sigma_start`,
-    `segmentation.background_kernel` — параметры нового генератора семян;
-  - `segmentation.seed_clearance_m` (или `seed_clearance_px`) — минимальный зазор
-    между семенем и препятствиями; можно также задать `robot.radius`/`robot.diameter`
-    и использовать половину размера робота;
+  - segmentation.method — только clearance;
+  - segmentation.clearance_cut_ratio, segmentation.clearance_window_m,
+    segmentation.min_core_area_m2, segmentation.min_zone_area_m2,
+    segmentation.split_min_area_m2, segmentation.split_window_m,
+    segmentation.split_min_part_m2;
+  - segmentation.seed_clearance_m (или seed_clearance_px) — минимальный
+    зазор для восстановления наблюдаемых замкнутых областей; при CLI также
+    можно задать robot.radius/robot.diameter. Это не универсальная
+    проверка проходимости всех зон.
   - `start_zone`, `goal_zone` (имена в генерируемой PDDL).
 
 ## Структура каталогов

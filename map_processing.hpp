@@ -3,6 +3,7 @@
 
 #include <opencv2/opencv.hpp>
 #include <string>
+#include <stdexcept>
 #include <vector>
 #include "tracking/tracker.hpp"
 #include <unordered_map>
@@ -19,19 +20,11 @@
 cv::Mat1b extendWallsUntilHit(const cv::Mat1b &wallFreeMap);
 
 /**
- * @brief Tunables for the Gaussian threshold segmentation pipeline.
+ * @brief Parameters for normalized-clearance segmentation.
  */
 struct SegmentationParams
 {
-    /// Clearance: normalized-clearance cores grown back by clearance (default).
-    /// Gaussian: the original iterative erosion + blur with seeds.
-    enum class Method { Clearance, Gaussian };
-    Method method = Method::Clearance;
-
-    int maxIter = 40;             ///< Maximum number of iterations for the Gaussian loop.
-    double sigmaStep = 0.25;      ///< Sigma increment for each iteration.
-    double threshold = 0.5;       ///< Threshold used after Gaussian blur (0..1 scale).
-    double seedClearancePx = 0.0; ///< minimal distance from seeds to obstacles (pixels)
+    double seedClearancePx = 0.0; ///< minimum enclosure-recovery clearance in pixels
 
     // Clearance method (see segmentByNormalizedClearance).
     double resolution = 0.05;        ///< metres per pixel of the map being segmented
@@ -48,8 +41,13 @@ struct SegmentationParams
     double splitMinPartM2 = 10.0;    ///< a split is kept only if every part is this big
 };
 
-/// Parses "clearance" / "gaussian" (anything else: clearance).
-SegmentationParams::Method parseSegmentationMethod(const std::string &name);
+/// Reject removed or misspelled method names rather than silently changing algorithms.
+inline void validateSegmentationMethod(const std::string &name)
+{
+    if (name != "clearance")
+        throw std::invalid_argument("Unsupported segmentation method '" + name +
+            "'. Use clearance; Gaussian is archived in archive/gaussian-legacy.");
+}
 
 /**
  * @brief Segment free space by normalized clearance.
@@ -70,18 +68,6 @@ SegmentationParams::Method parseSegmentationMethod(const std::string &name);
 std::vector<ZoneMask> segmentByNormalizedClearance(const cv::Mat1b &srcBinary,
                                                    LabelsInfo &labels,
                                                    const SegmentationParams &params);
-
-/**
- * @brief Segment free space into zones using Gaussian thresholding or downsampled seeds.
- *
- * @param srcBinary  Binary free-space map (0=wall, 1=free).
- * @param labels     Centroid map describing seed labels and positions.
- * @param params     Segmentation parameters.
- * @return           Vector of ZoneMask objects describing each segmented zone.
- */
-std::vector<ZoneMask> segmentByGaussianThreshold(const cv::Mat1b &srcBinary,
-                                                 LabelsInfo &labels,
-                                                 const SegmentationParams &params);
 
 /**
  * @brief Build a ZoneGraph from segmented zones and their label raster.

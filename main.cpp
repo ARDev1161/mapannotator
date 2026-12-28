@@ -26,7 +26,6 @@
 #include "unknown_preview.hpp"
 #include "map_input.hpp"
 #include "map_geometry.hpp"
-#include "closed_room_seed.hpp"
 #include "disconnected_rooms.hpp"
 #include "zone_filters/zone_filters.hpp"
 
@@ -74,6 +73,7 @@ int main(int argc, char** argv) try
     if (config["segmentation"])
     {
         auto segNode = config["segmentation"];
+        if (segNode["method"]) validateSegmentationMethod(segNode["method"].as<std::string>());
         if (segNode["seed_clearance_px"])
             seedClearancePx = segNode["seed_clearance_px"].as<double>();
         if (segNode["seed_clearance_m"])
@@ -183,60 +183,28 @@ int main(int argc, char** argv) try
 
     // Настройка параметров сегментации
     SegmentationParams segParams;
-    segParams.maxIter = 50;
-    segParams.sigmaStep = 0.5;
-    segParams.threshold = 0.5;
     segParams.seedClearancePx = seedClearancePx;
 
-    // MAPANNOTATOR_METHOD=gaussian selects the original seed/erosion method.
     const char *method = std::getenv("MAPANNOTATOR_METHOD");
-    segParams.method = parseSegmentationMethod(method ? method : "clearance");
+    validateSegmentationMethod(method ? method : "clearance");
     segParams.resolution = mapInfo.resolution;
 
     const auto unknown = unknown_preview::pgmMask(raw8u);
     LabelsInfo labels;
     std::vector<ZoneMask> zones;
-    if (segParams.method == SegmentationParams::Method::Clearance) {
-        // Separate, fully observed rooms: the crop keeps only the largest one,
-        // so recover the others first (a no-op on ordinary maps).
-        auto detached = disconnected_rooms::recover(raw8u, unknown, rank,
-                  {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
-                  mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams);
-        if (detached) {
-            cropInfo = detached->crop;
-            rank = std::move(detached->rank);
-            labels = std::move(detached->labels);
-            zones = std::move(detached->zones);
-            rank.convertTo(out, CV_8U, 255);
-        } else {
-            zones = segmentByNormalizedClearance(rank, labels, segParams);
-        }
+    // Separate, fully observed rooms: the crop keeps only the largest one,
+    // so recover the others first (a no-op on ordinary maps).
+    auto detached = disconnected_rooms::recover(raw8u, unknown, rank,
+              {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
+              mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams);
+    if (detached) {
+        cropInfo = detached->crop;
+        rank = std::move(detached->rank);
+        labels = std::move(detached->labels);
+        zones = std::move(detached->zones);
+        rank.convertTo(out, CV_8U, 255);
     } else {
-        labels = LabelMapping::computeLabels(rank, /*invert=*/false);
-        if (labels.centroids.empty()) {
-            // One fully observed closed room can leave no seed for the gaussian method.
-            const auto center = closed_room_seed::candidate(raw8u, unknown, rank, {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle, seedClearancePx);
-            if (center) {
-                labels.numLabels = 2;
-                labels.centroids.emplace(1, *center);
-                labels.centroidLabels = cv::Mat1i::zeros(rank.size());
-                labels.centroidLabels(*center) = 1;
-            }
-        }
-        auto detached = labels.centroids.empty()
-            ? disconnected_rooms::recover(raw8u, unknown, rank,
-                  {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
-                  mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams)
-            : std::nullopt;
-        if (detached) {
-            cropInfo = detached->crop;
-            rank = std::move(detached->rank);
-            labels = std::move(detached->labels);
-            zones = std::move(detached->zones);
-            rank.convertTo(out, CV_8U, 255);
-        } else {
-            zones = segmentByGaussianThreshold(rank, labels, segParams);
-        }
+        zones = segmentByNormalizedClearance(rank, labels, segParams);
     }
     if (!zoneFilters.empty()) {
         const auto ctx = zone_filters::Context::fromMap(cv::Mat1b(raw8u >= 250), unknown, alignmentAngle,

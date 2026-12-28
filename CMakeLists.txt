@@ -47,7 +47,7 @@ set(PREPARING_SRC
 set(SEGMENTATION_SRC
     segmentation/endpoints.h
     segmentation/segmentation.hpp segmentation/segmentation.cpp
-    segmentation/labelmapping.hpp segmentation/labelmapping.cpp
+    segmentation/labelmapping.hpp
     segmentation/zoneclassifier.h segmentation/zoneclassifier.cpp
 )
 
@@ -130,10 +130,10 @@ if(BUILD_TESTING)
     target_include_directories(test_map_geometry PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_map_geometry PRIVATE ${OpenCV_LIBS})
     add_test(NAME map_geometry COMMAND test_map_geometry)
-    add_executable(test_closed_room_seed quality/test_closed_room_seed.cpp)
-    target_include_directories(test_closed_room_seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(test_closed_room_seed PRIVATE ${OpenCV_LIBS})
-    add_test(NAME closed_room_seed COMMAND test_closed_room_seed)
+    add_executable(test_disconnected_rooms quality/test_disconnected_rooms.cpp)
+    target_include_directories(test_disconnected_rooms PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_disconnected_rooms PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME disconnected_rooms COMMAND test_disconnected_rooms)
     add_executable(test_zone_filters quality/test_zone_filters.cpp zone_filters/zone_filters.cpp)
     target_include_directories(test_zone_filters PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_zone_filters PRIVATE ${OpenCV_LIBS} yaml-cpp)

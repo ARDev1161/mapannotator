@@ -81,28 +81,6 @@ public:
      */
     static cv::Mat removeSmallConnectedComponents(const cv::Mat& src, const std::string& method = "fixed",
                                                     int min_size = 1, int connectivity = 4, bool debug = false);
-
-    /**
-     * @brief Generate watershed seeds using Gaussian blur.
-     *
-     * @param src              Source map (8U).
-     * @param background_mask  Mask defining background (0 where background).
-     * @param sigma            Gaussian sigma.
-     * @param threshold        Threshold after blur (0..1).
-     * @return                 Seed image (binary).
-     */
-    static cv::Mat generateGaussianSeeds(const cv::Mat& src, const cv::Mat& background_mask,
-                                           double sigma, double threshold = 0.05);
-
-    /**
-     * @brief Perform watershed segmentation.
-     *
-     * @param src      3-channel source image.
-     * @param labels   Initial markers (CV_32S).
-     * @param connectivity 4 or 8 connectivity for flooding.
-     * @return         Label image (CV_32S) where -1 marks watershed lines.
-     */
-    static cv::Mat createWatershedSegment(const cv::Mat& src, const cv::Mat& labels, int connectivity = 4);
 };
 
 #endif // SEGMENTATION_H

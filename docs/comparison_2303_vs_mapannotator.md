@@ -1,5 +1,7 @@
 # Сравнение Map Annotator и статьи Sharif et al. (arXiv:2303.13798)
 
+> Исторический материал о прежней реализации, не описание рабочего Clearance. Legacy Gaussian сохранён в архивной ветке [archive/gaussian-legacy](https://github.com/ARDev1161/mapannotator/tree/archive/gaussian-legacy).
+
 ## Цели и контекст
 
 | Характеристика | Map Annotator | Sharif et al., 2023 |

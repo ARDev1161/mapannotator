@@ -18,7 +18,6 @@
 #include "unknown_preview.hpp"
 #include "map_input.hpp"
 #include "map_geometry.hpp"
-#include "closed_room_seed.hpp"
 #include "disconnected_rooms.hpp"
 #include "zone_filters/zone_filters.hpp"
 #include "config.hpp"
@@ -238,51 +237,24 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
 
     LabelsInfo labels;
     std::vector<ZoneMask> zones;
-    if (seg_params.method == SegmentationParams::Method::Clearance) {
-        SegmentationParams p = seg_params;
-        p.resolution = mapInfo.resolution;
-        // The undilated map: the 1-pixel erosion above (kept for the gaussian
-        // method) shifts clearance ratios enough to split the lab hall into 4.
-        cv::Mat1b freeMap;
-        rank.convertTo(freeMap, CV_8U);
-        // Separate, fully observed rooms: the crop keeps only the largest one,
-        // so recover the others first (a no-op on ordinary maps).
-        auto detached = disconnected_rooms::recover(raw8u, raw_unknown, freeMap,
-                  {crop.left, crop.top, freeMap.cols, freeMap.rows}, alignmentAngle,
-                  mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params);
-        if (detached) {
-            crop = detached->crop;
-            binaryDilated = std::move(detached->rank);
-            labels = std::move(detached->labels);
-            zones = std::move(detached->zones);
-        } else {
-            zones = segmentByNormalizedClearance(freeMap, labels, p);
-        }
+    SegmentationParams p = seg_params;
+    p.resolution = mapInfo.resolution;
+    // Segment the undilated map; keep the eroded map for the existing
+    // tracking recovery and downstream output paths.
+    cv::Mat1b freeMap;
+    rank.convertTo(freeMap, CV_8U);
+    // Separate, fully observed rooms: the crop keeps only the largest one,
+    // so recover the others first (a no-op on ordinary maps).
+    auto detached = disconnected_rooms::recover(raw8u, raw_unknown, freeMap,
+              {crop.left, crop.top, freeMap.cols, freeMap.rows}, alignmentAngle,
+              mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params);
+    if (detached) {
+        crop = detached->crop;
+        binaryDilated = std::move(detached->rank);
+        labels = std::move(detached->labels);
+        zones = std::move(detached->zones);
     } else {
-        labels = LabelMapping::computeLabels(binaryDilated, 0, seg_params.seedClearancePx);
-        if (labels.centroids.empty()) {
-            // One fully observed closed room can leave no seed for the gaussian method.
-            const auto center = closed_room_seed::candidate(raw8u, raw_unknown, binaryDilated, {crop.left, crop.top, rank.cols, rank.rows}, alignmentAngle, seg_params.seedClearancePx);
-            if (center) {
-                labels.numLabels = 2;
-                labels.centroids.emplace(1, *center);
-                labels.centroidLabels = cv::Mat1i::zeros(binaryDilated.size());
-                labels.centroidLabels(*center) = 1;
-            }
-        }
-        auto detached = labels.centroids.empty()
-            ? disconnected_rooms::recover(raw8u, raw_unknown, binaryDilated,
-                  {crop.left, crop.top, binaryDilated.cols, binaryDilated.rows}, alignmentAngle,
-                  mapInfo.resolution, cfg.denoiseConfig.compInMinAreaM2, seg_params)
-            : std::nullopt;
-        if (detached) {
-            crop = detached->crop;
-            binaryDilated = std::move(detached->rank);
-            labels = std::move(detached->labels);
-            zones = std::move(detached->zones);
-        } else {
-            zones = segmentByGaussianThreshold(binaryDilated, labels, seg_params);
-        }
+        zones = segmentByNormalizedClearance(freeMap, labels, p);
     }
     if (zoneFilters && !zoneFilters->empty()) {
         const auto ctx = zone_filters::Context::fromMap(cv::Mat1b(raw8u > 0), raw_unknown, alignmentAngle,
@@ -395,7 +367,7 @@ public:
         config_.alignmentConfig.enable =
             this->declare_parameter("alignment.enable", false);
 
-        seg_params_.method = parseSegmentationMethod(
+        validateSegmentationMethod(
             this->declare_parameter("segmentation.method", std::string("clearance")));
         seg_params_.clearanceCutRatio =
             this->declare_parameter("segmentation.clearance_cut_ratio", 0.6);
@@ -412,9 +384,7 @@ public:
         seg_params_.splitMinPartM2 =
             this->declare_parameter("segmentation.split_min_part_m2", 10.0);
 
-        seg_params_.maxIter = this->declare_parameter("segmentation.max_iter", 50);
-        seg_params_.sigmaStep = this->declare_parameter("segmentation.sigma_step", 0.5);
-        seg_params_.threshold = this->declare_parameter("segmentation.threshold", 0.5);
+
         seg_params_.seedClearancePx =
             this->declare_parameter("segmentation.seed_clearance_px", 0.0);
         chain_approx_method_ =
@@ -660,8 +630,14 @@ private:
 int main(int argc, char **argv)
 {
     rclcpp::init(argc, argv);
-    auto node = std::make_shared<MapAnnotatorNode>();
-    rclcpp::spin(node);
+    try {
+        auto node = std::make_shared<MapAnnotatorNode>();
+        rclcpp::spin(node);
+    } catch (const std::exception &e) {
+        RCLCPP_FATAL(rclcpp::get_logger("map_annotator_node"), "Startup or execution failed: %s", e.what());
+        rclcpp::shutdown();
+        return 1;
+    }
     rclcpp::shutdown();
     return 0;
 }

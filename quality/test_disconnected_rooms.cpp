@@ -1,0 +1,40 @@
+#include "disconnected_rooms.hpp"
+#include <iostream>
+#include <stdexcept>
+
+int main() {
+    cv::Mat1b raw(64, 96, uchar(0)), unknown(raw.size(), uchar(0));
+    const cv::Rect a(8, 12, 20, 21), b(53, 13, 19, 20);
+    raw(a).setTo(254);
+    raw(b).setTo(254);
+    const cv::Mat1b rank(a.size(), uchar(1));
+    SegmentationParams params;
+    auto recover = [&](double alignment = 0.0) {
+        return disconnected_rooms::recover(raw, unknown, rank, a, alignment, .05, .5, params);
+    };
+    const auto result = recover();
+    CV_Assert(result && result->zones.size() == 2);
+    CV_Assert(result->labels.centroids.at(1) == cv::Point(a.width/2, a.height/2));
+    CV_Assert(result->labels.centroids.at(2) == b.tl() - a.tl() + cv::Point(b.width/2, b.height/2));
+    CV_Assert(cv::countNonZero(result->zones[0].mask) == a.area());
+    CV_Assert(cv::countNonZero(result->zones[1].mask) == b.area());
+    CV_Assert(cv::countNonZero(result->zones[0].mask & result->zones[1].mask) == 0);
+    CV_Assert(!recover(1.0));
+    unknown(a.y-1, a.x+3) = 255;
+    CV_Assert(!recover());
+    unknown(a.y-1, a.x+3) = 0;
+    params.seedClearancePx = 20;
+    CV_Assert(!recover());
+    params.seedClearancePx = 0;
+    raw(b.y + 3, b.x + 3) = 0;
+    CV_Assert(!recover());
+
+    validateSegmentationMethod("clearance");
+    for (const char *unsupported : {"gaussian", "typo"}) {
+        bool rejected = false;
+        try { validateSegmentationMethod(unsupported); }
+        catch (const std::invalid_argument &) { rejected = true; }
+        CV_Assert(rejected);
+    }
+    std::cout << "Observed disconnected rooms and retired mode validation passed\n";
+}
