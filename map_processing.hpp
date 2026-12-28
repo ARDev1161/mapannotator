@@ -59,8 +59,10 @@ SegmentationParams::Method parseSegmentationMethod(const std::string &name);
  * room n stays near 1; at a doorway or where a corridor opens into a room the
  * clearance drops relative to its surroundings, so n drops. Pixels with
  * n > clearanceCutRatio form zone cores. The rest of the free space is flooded
- * from the cores in order of decreasing clearance, so two zones meet where the
- * passage between them is narrowest. Rotation invariant, no seeds needed.
+ * from the cores in order of decreasing path bottleneck clearance, breaking ties
+ * by distance since the last decrease. This discourages thin protrusions and
+ * keeps competing fronts near the passage rather than just beyond it. No manual
+ * seeds or extra map pass are needed. The later intra-zone split is unchanged.
  *
  * @param srcBinary Binary free-space map (0 = wall, >0 = free).
  * @param labels    Output: one centroid per zone, inside the zone.

@@ -17,6 +17,7 @@
 #include "mapgraph/zone_graph_dot.hpp"
 #include "mapgraph/zone_graph_draw.hpp"
 #include "segmentation/endpoints.h"
+#include "segmentation/clearance_growth.hpp"
 #include "segmentation/zoneclassifier.h"
 #include "utils.hpp"
 
@@ -923,7 +924,7 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       pushNeighbours(y, x, it.label);
     }
   };
-  flood(lab, freeMask);
+  clearance_growth::growByPathClearance(lab, freeMask, dist);
 
   // Free space no core reached (an isolated area): a zone of its own if big enough.
   const int minZonePx = std::max(1, static_cast<int>(std::lround(params.minZoneAreaM2 / px2)));

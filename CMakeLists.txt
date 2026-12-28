@@ -104,6 +104,9 @@ install(DIRECTORY config
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(test_clearance_growth quality/test_clearance_growth.cpp)
+    target_link_libraries(test_clearance_growth PRIVATE ${OpenCV_LIBS})
+    add_test(NAME clearance_growth COMMAND test_clearance_growth)
     add_executable(test_wall_thinning quality/test_wall_thinning.cpp)
     target_link_libraries(test_wall_thinning PRIVATE ${OpenCV_LIBS})
     add_test(NAME wall_thinning COMMAND test_wall_thinning)
