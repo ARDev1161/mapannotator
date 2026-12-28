@@ -65,6 +65,10 @@ int main(int argc, char** argv) try
 #endif
     const bool graphFiles = config["diagnostics"] ?
         config["diagnostics"]["graph_files"].as<bool>(defaultGraphFiles) : defaultGraphFiles;
+    // The standalone image tool preserves its visual output by default;
+    // use false for production/batch processing of very large maps.
+    const bool overlay = config["diagnostics"] ?
+        config["diagnostics"]["overlay"].as<bool>(true) : true;
 
     tracking::Snapshot state;
     tracking::Snapshot* snapshot = nullptr;
@@ -245,16 +249,19 @@ int main(int argc, char** argv) try
     buildGraph(graph, zones, mapInfo, labels.centroids,
                snapshot ? &snapshot->tracker : nullptr, graphFiles);
 
-    // Отрисовка графа связности поверх кадрированного/выравненного изображения
-    cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
-    mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
-    unknown_preview::restore(vis, unknown, alignmentAngle,
-                             {cropInfo.left, cropInfo.top, vis.cols, vis.rows});
+    if (overlay) {
+        // Отрисовка графа связности поверх кадрированного/выравненного изображения
+        cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
+        mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
+        unknown_preview::restore(vis, unknown, alignmentAngle,
+                                 {cropInfo.left, cropInfo.top, vis.cols, vis.rows});
 
-    cv::imwrite("segmentation_overlay.png", vis);
-    if(!isHeadlessMode())
-    {
-        cv::imshow("segmented", vis);
+        cv::imwrite("segmentation_overlay.png", vis);
+        if(!isHeadlessMode())
+        {
+            cv::imshow("segmented", vis);
+        }
+
     }
 
     if (snapshot) snapshot->save();

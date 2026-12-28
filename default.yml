@@ -9,6 +9,8 @@
 #   min_clearance: { min_clearance_m: 0.25 }
 
 # Standalone graph files are disabled by default; enable them when debugging.
-# The segmentation overlay, graph data and PDDL are retained.
+# CLI overlay stays enabled unless explicitly disabled; ROS overlay defaults off.
+# Graph data and PDDL are retained regardless of diagnostic settings.
 # diagnostics:
 #   graph_files: true
+#   overlay: false  # skip the color image in large-map/batch runs

@@ -117,6 +117,7 @@ and creates visual previews of the computed zones.
 - `ros2_node.cpp` exposes parameters that can be set using
   `ros2 run ... --ros-args -p <name>:=<value>`:
   - `map_topic`, `pddl_topic`, `segmentation_topic`;
+  - `diagnostics.overlay` (disabled by default in ROS 2), `diagnostics.graph_files`;
   - `denoise.rank_binary_threshold`, `denoise.comp_out_min_area_m2`,
     `denoise.comp_in_min_area_m2`;
   - `dilate.kernel_size`, `dilate.iterations`;
@@ -213,7 +214,7 @@ ros2 run mapannotator mapannotator_ros2
 
 ### Unknown areas in the visualization
 
-`segmentation_overlay.png` and the ROS image topic
+When enabled, `segmentation_overlay.png` and the ROS image topic
 `/mapannotator/segmentation` preserve unknown cells as neutral gray (205),
 even when a zone fill or graph edge is drawn over them. PGM images use the
 exact value 205, while `OccupancyGrid` messages use the original value `-1`.
@@ -384,6 +385,15 @@ default**. Enable them using `diagnostics.graph_files: true` in the CLI
 configuration or the ROS 2 parameter of the same name. The internal
 connectivity graph is always constructed; segmentation, PDDL, the semantic
 graph, and the published image are unchanged by this diagnostic setting.
+
+The color overlay is a separate diagnostic output. For ROS 2 it defaults to
+off: the node does not allocate or cache an RGB image or publish the
+segmentation image topic. PDDL and the semantic zone topic are unaffected.
+Enable the original full-resolution image for ROSboard with
+`--ros-args -p diagnostics.overlay:=true`. The image queue has depth one,
+so older preview frames do not accumulate. The standalone CLI retains its
+usual PNG by default; set `diagnostics: {overlay: false}` for memory-only
+processing or large maps. No diagnostic image is required for segmentation.
 
 
 ### Compact distance field

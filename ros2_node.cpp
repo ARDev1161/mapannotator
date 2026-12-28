@@ -286,23 +286,24 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     buildGraph(graph, zones, mapInfo, labels.centroids,
                snapshot ? &snapshot->tracker : nullptr, graphFiles);
 
-    cv::Mat baseImage = aligned.empty() ? cv::Mat(raw) : aligned;
-    if (baseImage.channels() > 1)
-        cv::cvtColor(baseImage, baseImage, cv::COLOR_BGR2GRAY);
-    cv::Mat vis;
-    if (imageBuffer) {
-        const int width = baseImage.cols - crop.left - crop.right;
-        const int height = baseImage.rows - crop.top - crop.bottom;
-        CV_Assert(width > 0 && height > 0);
-        imageBuffer->resize(static_cast<size_t>(width) * height * 3);
-        vis = cv::Mat(height, width, CV_8UC3, imageBuffer->data());
-    }
-    renderZonesOverlayInto(zones, baseImage, crop, vis, 0.65);
-    mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
-    unknown_preview::restore(vis, raw_unknown, alignmentAngle,
-                             {crop.left, crop.top, vis.cols, vis.rows});
     if (vis_out) {
+        cv::Mat baseImage = aligned.empty() ? cv::Mat(raw) : aligned;
+        if (baseImage.channels() > 1)
+            cv::cvtColor(baseImage, baseImage, cv::COLOR_BGR2GRAY);
+        cv::Mat vis;
+        if (imageBuffer) {
+            const int width = baseImage.cols - crop.left - crop.right;
+            const int height = baseImage.rows - crop.top - crop.bottom;
+            CV_Assert(width > 0 && height > 0);
+            imageBuffer->resize(static_cast<size_t>(width) * height * 3);
+            vis = cv::Mat(height, width, CV_8UC3, imageBuffer->data());
+        }
+        renderZonesOverlayInto(zones, baseImage, crop, vis, 0.65);
+        mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
+        unknown_preview::restore(vis, raw_unknown, alignmentAngle,
+                                 {crop.left, crop.top, vis.cols, vis.rows});
         *vis_out = std::move(vis);
+
     }
 
     PDDLGenerator gen(graph, snapshot != nullptr);
@@ -344,6 +345,7 @@ public:
             RCLCPP_INFO(get_logger(), "Zone filter %s enabled", name.c_str());
         }
         graph_files_ = declare_parameter("diagnostics.graph_files", false);
+        overlay_ = declare_parameter("diagnostics.overlay", false);
         tracking_ = declare_parameter("tracking.enabled", false);
         state_.path = declare_parameter("tracking.path", std::string());
         state_.mapId = declare_parameter("tracking.map_id", std::string());
@@ -426,7 +428,8 @@ public:
         // Latched like the zones: a planner that starts later still gets the last map PDDL.
         pddl_pub_ = this->create_publisher<std_msgs::msg::String>(
             pddl_topic_, rclcpp::QoS(1).reliable().transient_local());
-        segmentation_pub_ = this->create_publisher<sensor_msgs::msg::Image>(segmentation_topic_, 10);
+        if (overlay_)
+            segmentation_pub_ = this->create_publisher<sensor_msgs::msg::Image>(segmentation_topic_, 1);
         // Latched so an rc_agent that starts later still receives the last zones.
         rc_agent_pub_ = this->create_publisher<std_msgs::msg::String>(
             rc_agent_topic_, rclcpp::QoS(1).reliable().transient_local());
@@ -475,9 +478,11 @@ private:
             last_->info.origin == msg->info.origin && last_->info.resolution == msg->info.resolution &&
             last_->data == msg->data;
         if (cached) {
-            cached_image_.header = msg->header;
             pddl_pub_->publish(cached_pddl_);
-            segmentation_pub_->publish(cached_image_);
+            if (segmentation_pub_) {
+                cached_image_.header = msg->header;
+                segmentation_pub_->publish(cached_image_);
+            }
             publishRcAgentZones(cached_zones_);
             return;
         }
@@ -519,9 +524,9 @@ private:
             auto candidate = state_;
             pddl = generatePddlFromMap(map, unknown, config_,
                                               seg_params_,
-                                              start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, &vis,
+                                              start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, overlay_ ? &vis : nullptr,
                                               &agent_zones,
-                                              chain_approx_method_, &zone_filters_, graph_files_, &img_msg.data);
+                                              chain_approx_method_, &zone_filters_, graph_files_, overlay_ ? &img_msg.data : nullptr);
             if (tracking_) {
                 candidate.save();
                 state_ = std::move(candidate);
@@ -531,38 +536,36 @@ private:
             return;
         }
 
-        if(!isHeadlessMode())
-        {
-            if(!isHeadlessMode())
-            {
-                cv::imshow("segmented", vis);
-            }
-        }
+        if (overlay_ && !isHeadlessMode())
+            cv::imshow("segmented", vis);
 
         std_msgs::msg::String out;
         out.data = pddl;
         pddl_pub_->publish(out);
 
-        // vis is a non-owning BGR view of img_msg.data. Swap channels in
-        // place after any GUI display rather than allocating RGB and copying
-        // its full raster into the ROS message.
-        CV_Assert(vis.type() == CV_8UC3 && vis.data == img_msg.data.data());
-        for (int y = 0; y < vis.rows; ++y) {
-            auto *row = vis.ptr<cv::Vec3b>(y);
-            for (int x = 0; x < vis.cols; ++x) std::swap(row[x][0], row[x][2]);
+        if (segmentation_pub_) {
+            // vis is a non-owning BGR view of img_msg.data. Swap channels in
+            // place after any GUI display rather than allocating RGB and copying
+            // its full raster into the ROS message.
+            CV_Assert(vis.type() == CV_8UC3 && vis.data == img_msg.data.data());
+            for (int y = 0; y < vis.rows; ++y) {
+                auto *row = vis.ptr<cv::Vec3b>(y);
+                for (int x = 0; x < vis.cols; ++x) std::swap(row[x][0], row[x][2]);
+            }
+            img_msg.header = msg->header;
+            img_msg.height = vis.rows;
+            img_msg.width = vis.cols;
+            img_msg.encoding = "rgb8";
+            img_msg.step = static_cast<sensor_msgs::msg::Image::_step_type>(vis.step);
+            segmentation_pub_->publish(img_msg);
+
         }
-        img_msg.header = msg->header;
-        img_msg.height = vis.rows;
-        img_msg.width = vis.cols;
-        img_msg.encoding = "rgb8";
-        img_msg.step = static_cast<sensor_msgs::msg::Image::_step_type>(vis.step);
-        segmentation_pub_->publish(img_msg);
 
         publishRcAgentZones(agent_zones);
         if (tracking_) {
             last_ = msg;
             cached_pddl_ = std::move(out);
-            cached_image_ = std::move(img_msg);
+            if (overlay_) cached_image_ = std::move(img_msg);
             cached_zones_ = std::move(agent_zones);
         }
     }
@@ -637,6 +640,7 @@ private:
     double seed_clearance_m_{0.0};
     int chain_approx_method_{cv::CHAIN_APPROX_SIMPLE};
     bool graph_files_{false};
+    bool overlay_{false};
 };
 
 int main(int argc, char **argv)
