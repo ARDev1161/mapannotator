@@ -4,6 +4,7 @@
 #include <opencv2/core.hpp>
 #include <vector>
 #include "../config.hpp"
+#include "compressed_gray.hpp"
 #include "../segmentation/segmentation.hpp"
 
 /**
@@ -92,6 +93,11 @@ public:
     static std::pair<cv::Mat, Segmentation::CropInfo> generateDenoisedAlone(const cv::Mat& raw,
                                                                             const DenoiseConfig& config,
                                                                             double mapResolution = 0.0);
+
+    // For an already-owned large mixed grayscale raster, keep the exact
+    // source in a compact row-indexed representation and reuse its buffer.
+    static std::pair<cv::Mat, Segmentation::CropInfo> generateDenoisedOwned(
+        cv::Mat1b owned,const CompressedGray& original,const DenoiseConfig& config,double mapResolution);
 
     /**
      * Resolve unknown (grey) regions by snapping each pixel to the nearest

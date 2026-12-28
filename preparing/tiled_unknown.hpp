@@ -12,9 +12,10 @@ constexpr uchar black=190,white=230,gray=205;
 // or diagonal step with cost >= 0.955 per unit in either coordinate. Use
 // the conservative 0.95 bound and strict inequality so omitted sources
 // cannot change the winning class, including float-rounding ties.
-inline cv::Mat1b dissolveMixedByTiles(const cv::Mat1b& src,int tileSide=1024) {
+template<class Source>
+inline cv::Mat1b dissolveMixedByTiles(const Source& src,int tileSide=1024,cv::Mat1b dst={}) {
     CV_Assert(!src.empty()&&tileSide>0);
-    cv::Mat1b dst(src.size());
+    if(dst.empty())dst.create(src.size());
     cv::Mat1b scratch;
     cv::Mat1f distance;
     std::vector<float> blackAtGray;
@@ -23,7 +24,7 @@ inline cv::Mat1b dissolveMixedByTiles(const cv::Mat1b& src,int tileSide=1024) {
         int left=core.br().x,top=core.br().y,right=core.x,bottom=core.y;
         size_t count=0;
         for(int y=core.y;y<core.br().y;++y){
-            const auto* row=src.ptr<uchar>(y);auto* out=dst.ptr<uchar>(y);
+            const auto* row=src.template ptr<uchar>(y);auto* out=dst.ptr<uchar>(y);
             for(int x=core.x;x<core.br().x;++x){
                 const uchar v=row[x];
                 if(v<=black)out[x]=0;
@@ -47,7 +48,7 @@ inline cv::Mat1b dissolveMixedByTiles(const cv::Mat1b& src,int tileSide=1024) {
             cv::distanceTransform(scratch,distance,cv::DIST_L2,3);
             blackAtGray.clear();
             for(int y=target.y;y<target.br().y;++y){
-                const auto* row=src.ptr<uchar>(y);const auto* d=distance.ptr<float>(y-roi.y);
+                const auto* row=src.template ptr<uchar>(y);const auto* d=distance.ptr<float>(y-roi.y);
                 for(int x=target.x;x<target.br().x;++x)
                     if(row[x]>black&&row[x]<white)blackAtGray.push_back(d[x-roi.x]);
             }
@@ -55,7 +56,7 @@ inline cv::Mat1b dissolveMixedByTiles(const cv::Mat1b& src,int tileSide=1024) {
             cv::distanceTransform(scratch,distance,cv::DIST_L2,3);
             size_t i=0;float maxNearest=0.f;
             for(int y=target.y;y<target.br().y;++y){
-                const auto* row=src.ptr<uchar>(y);const auto* d=distance.ptr<float>(y-roi.y);
+                const auto* row=src.template ptr<uchar>(y);const auto* d=distance.ptr<float>(y-roi.y);
                 auto* out=dst.ptr<uchar>(y);
                 for(int x=target.x;x<target.br().x;++x)if(row[x]>black&&row[x]<white){
                     const float db=blackAtGray[i++], dw=d[x-roi.x];
@@ -81,13 +82,14 @@ inline cv::Mat1b dissolveMixedByTiles(const cv::Mat1b& src,int tileSide=1024) {
 // only one known class, the other class cannot be nearer. For mixed
 // components the one-pixel enlarged bounding box contains every
 // possible first known source; nearest-class comparison is unchanged.
-inline cv::Mat1b dissolveMixed(const cv::Mat1b& src,int tileSide=1024) {
+template<class Source>
+inline cv::Mat1b dissolveMixed(const Source& src,int tileSide=1024,cv::Mat1b dst={}) {
     constexpr uchar Unseen=205, InComponent=206;
     constexpr size_t scratchBudget=32*1024*1024;
     struct Run {int y,x0,x1;};
-    cv::Mat1b dst(src.size());
+    if(dst.empty())dst.create(src.size());
     for(int y=0;y<src.rows;++y){
-        const auto* row=src.ptr<uchar>(y);auto* out=dst.ptr<uchar>(y);
+        const auto* row=src.template ptr<uchar>(y);auto* out=dst.ptr<uchar>(y);
         for(int x=0;x<src.cols;++x)out[x]=row[x]<=black?0:row[x]>=white?254:Unseen;
     }
     std::vector<Run> runs;
@@ -139,8 +141,8 @@ inline cv::Mat1b dissolveMixed(const cv::Mat1b& src,int tileSide=1024) {
         if(tooMany){
             // A pathologically fragmented component is better handled
             // by the bounded tile sweep than by retaining millions of runs.
-            dst.release();std::vector<Run>().swap(runs);
-            return dissolveMixedByTiles(src,tileSide);
+            std::vector<Run>().swap(runs);
+            return dissolveMixedByTiles(src,tileSide,std::move(dst));
         }
         if((hasBlack&&!hasWhite)||(!hasBlack&&hasWhite&&noSaturation)){
             const uchar value=hasBlack?0:254;
@@ -152,9 +154,9 @@ inline cv::Mat1b dissolveMixed(const cv::Mat1b& src,int tileSide=1024) {
         if(9ULL*roi.area()+4ULL*pixels>scratchBudget){
             // Preserve the exact adaptive-halo behavior for genuinely wide
             // mixed-color components without making a large dense scratch.
-            dst.release();std::vector<Run>().swap(runs);
+            std::vector<Run>().swap(runs);
             scratch.release();dist.release();std::vector<float>().swap(blackAtGray);
-            return dissolveMixedByTiles(src,tileSide);
+            return dissolveMixedByTiles(src,tileSide,std::move(dst));
         }
         cv::compare(src(roi),black,scratch,cv::CMP_GT);
         cv::distanceTransform(scratch,dist,cv::DIST_L2,3);
@@ -178,7 +180,7 @@ inline cv::Mat1b dissolveMixed(const cv::Mat1b& src,int tileSide=1024) {
 // prior classification summary.
 inline cv::Mat1b dissolve(const cv::Mat1b& src,int tileSide=1024) {
     bool b=false,w=false,g=false;
-    for(int y=0;y<src.rows;++y){const auto* row=src.ptr<uchar>(y);
+    for(int y=0;y<src.rows;++y){const auto* row=src.template ptr<uchar>(y);
         for(int x=0;x<src.cols;++x){
             const uchar v=row[x];if(v<=black)b=true;else if(v>=white)w=true;else g=true;
         }

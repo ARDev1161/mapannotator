@@ -166,6 +166,10 @@ if(BUILD_TESTING)
         preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
     target_link_libraries(test_gray_islands PRIVATE ${OpenCV_LIBS} yaml-cpp)
     add_test(NAME gray_islands COMMAND test_gray_islands)
+    add_executable(test_compressed_gray quality/test_compressed_gray.cpp
+        preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
+    target_link_libraries(test_compressed_gray PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME compressed_gray COMMAND test_compressed_gray)
     add_executable(test_obstacle_filter quality/test_obstacle_filter.cpp
         preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
     target_link_libraries(test_obstacle_filter PRIVATE ${OpenCV_LIBS} yaml-cpp)

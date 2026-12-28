@@ -60,5 +60,20 @@ int main() {
     cv::Mat1f rampRef;cv::distanceTransform(ramp,rampRef,cv::DIST_L2,cv::DIST_MASK_PRECISE);
     auto rampField=compact_distance::Field::build(ramp);
     equal(rampField.materialize({0,0,ramp.cols,ramp.rows}),rampRef,"dictionary strip differs");
-    std::cout<<"300 random/large exact EDT/crop/core/streamed component comparisons\n";
+    for(bool transpose:{false,true}){
+        // Long regular walls produce exact constant/one-axis micro-tiles.
+        // Unequal dimensions and edge blocks exercise partial tiles.
+        cv::Mat1b regular(263,257,uchar(255));
+        for(int x=0;x<regular.cols;x+=43)regular.col(x).setTo(0);
+        if(transpose)cv::transpose(regular,regular);
+        cv::Mat1f expected;cv::distanceTransform(regular,expected,cv::DIST_L2,cv::DIST_MASK_PRECISE);
+        auto axisField=compact_distance::Field::build(regular);
+        equal(axisField.materialize({0,0,regular.cols,regular.rows}),expected,"axis micro-tile decode differs");
+        cv::Mat1w sq;
+        CV_Assert(axisField.materializeSquared({0,0,regular.cols,regular.rows},sq));
+        for(int y=0;y<regular.rows;++y)for(int x=0;x<regular.cols;++x)
+            CV_Assert(axisField(y,x)==expected(y,x)&&compact_distance::roots()[sq(y,x)]==expected(y,x));
+        CV_Assert(axisField.payloadBytes()<regular.total()/2);
+    }
+    std::cout<<"300 random/large exact EDT/crop/core/streamed component comparisons plus axis strips\n";
 }

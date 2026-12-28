@@ -423,6 +423,10 @@ external contour using a strict lower bound from fully foreground 2×2 pixel
 squares and upper bounds from the other component bounding boxes.
 When this proves a unique winner, cropping uses its exact bounding box
 without raster copies; ambiguous cases use the original contour selection.
+For large mixed grayscale CLI inputs with diagnostics, tracking and filters
+disabled and no rotation, a bounded exact row-run source can preserve the
+original pixels while their owned buffer is reused for unknown-cell
+dissolution. Fragmented sources retain the original path.
 The binary threshold can also reuse owned preprocessing storage when gray
 island removal cannot change the result. Area filtering modifies the owned
 mask via component runs, preserving original wall provenance and the exact
@@ -435,7 +439,11 @@ Each tile stores a constant, an exact 8-bit or 16-bit squared-distance
 raster, a byte-indexed dictionary of at most 256 exact local distances,
 or exact float32 values when a narrower representation cannot
 reproduce the original. The integer forms decode through a square-root
-lookup table without changing the original float value.
+lookup table without changing the original float value. Regular integer or
+dictionary tiles can additionally encode each 8-by-8 micro-tile as a
+constant, a horizontal or vertical value sequence, or its full raster.
+The representation is selected only if it reduces payload by at least 15%;
+all lookups and materialization retain the original exact distance.
 
 For larger maps, the EDT is computed in windows with adaptive halos:
 a window is accepted only when every distance in its core is no greater

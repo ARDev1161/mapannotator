@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <iostream>
+#include <tuple>
 #include <fstream>
 #include <string>
 #include <filesystem>
@@ -187,9 +188,38 @@ int main(int argc, char** argv) try
     showMatDebug("aligned Map", aligned);
 
     // Этап денойзинга
-    auto [rank, cropInfo] = MapPreprocessing::generateDenoisedAlone(aligned,
-                                                                    segmenterConfig.denoiseConfig,
-                                                                    mapInfo.resolution);
+    std::optional<CompressedGray> compactOriginal;
+    cv::Mat rank;
+    Segmentation::CropInfo cropInfo;
+    bool ownedPreprocessing=false;
+#if !defined(MAPANNOTATOR_QUALITY_TRACE) && !defined(SHOW_DEBUG_IMAGES)
+    if (!overlay && zoneFilters.empty() && !snapshot && alignmentAngle==0.
+        && aligned.total()>=4U*1024U*1024U) {
+        compactOriginal=CompressedGray::build(cv::Mat1b(aligned));
+        if(compactOriginal && compactOriginal->mixed()) {
+            cv::Mat1b owned=aligned;
+            aligned.release();raw8u.release();raw.release();
+            std::tie(rank,cropInfo)=MapPreprocessing::generateDenoisedOwned(
+                std::move(owned),*compactOriginal,segmenterConfig.denoiseConfig,mapInfo.resolution);
+            ownedPreprocessing=true;
+        } else compactOriginal.reset();
+    }
+#elif defined(MAPANNOTATOR_QUALITY_TRACE)
+    // Observe the owned algorithm independently while quality tracing retains
+    // the source for inverse transforms and other diagnostic output.
+    if(std::getenv("MAPANNOTATOR_TEST_OWNED_PREP")) {
+        compactOriginal=CompressedGray::build(cv::Mat1b(aligned),aligned.total()*4);
+        if(compactOriginal&&compactOriginal->mixed()) {
+            std::tie(rank,cropInfo)=MapPreprocessing::generateDenoisedOwned(
+                cv::Mat1b(aligned.clone()),*compactOriginal,segmenterConfig.denoiseConfig,mapInfo.resolution);
+            ownedPreprocessing=true;
+        }
+        compactOriginal.reset();
+    }
+#endif
+    if(!ownedPreprocessing)
+        std::tie(rank,cropInfo)=MapPreprocessing::generateDenoisedAlone(aligned,
+                                      segmenterConfig.denoiseConfig,mapInfo.resolution);
 #if defined(SHOW_DEBUG_IMAGES) || defined(MAPANNOTATOR_QUALITY_TRACE)
     cv::Mat out;
     rank.convertTo(out, CV_8U, 255);
@@ -209,7 +239,16 @@ int main(int argc, char** argv) try
     std::vector<ZoneMask> zones;
     // Separate, fully observed rooms: the crop keeps only the largest one,
     // so recover the others first (a no-op on ordinary maps).
-    auto detached = disconnected_rooms::recover(raw8u, cv::Mat1b{}, rank,
+    std::optional<disconnected_rooms::Recovery> detached;
+    if(compactOriginal) {
+        // Recovery immediately rejects nonrectangular/incomplete stock
+        // regions. Decode the source only for the same exceptional check.
+        if(!rank.empty() && size_t(cv::countNonZero(rank))==rank.total())
+            detached=disconnected_rooms::recover((*compactOriginal)(cv::Rect(0,0,compactOriginal->cols,compactOriginal->rows)),
+                cv::Mat1b{},rank,{cropInfo.left,cropInfo.top,rank.cols,rank.rows},alignmentAngle,
+                mapInfo.resolution,segmenterConfig.denoiseConfig.compInMinAreaM2,segParams,true);
+        compactOriginal.reset();
+    }else detached=disconnected_rooms::recover(raw8u, cv::Mat1b{}, rank,
               {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
               mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams, true);
 #if !defined(MAPANNOTATOR_QUALITY_TRACE) && !defined(SHOW_DEBUG_IMAGES)

@@ -264,7 +264,7 @@ static cv::Mat unknownRegionsDissolutionImpl(const cv::Mat& src, bool copyUnchan
     // adaptive-halo algorithm for larger inputs.
     constexpr size_t scratchBudget = 32 * 1024 * 1024;
     if (9ULL * src.total() + 4ULL * grayCount > scratchBudget) {
-        cv::Mat1b dst = tiled_unknown::dissolveMixed(src);
+        cv::Mat1b dst = tiled_unknown::dissolveMixed(cv::Mat1b(src));
         showMatDebug("dst", dst);
         return dst;
     }
@@ -387,12 +387,10 @@ cv::Mat MapPreprocessing::removeGrayIslands(const cv::Mat& src, int connectivity
 
 // Реализация генерации денойзенной карты.
 // Здесь вызываются функции из Segmentation для бинаризации, кадрирования, инверсии и удаления шумовых компонентов.
-std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlone(const cv::Mat& raw,
-    const DenoiseConfig& config,
-    double mapResolution) {
-
-    // Устраняем серые (неизвестные) зоны перед дальнейшей обработкой
-    cv::Mat preprocessed = unknownRegionsDissolutionImpl(raw, false);
+template<class Source>
+static std::pair<cv::Mat, Segmentation::CropInfo> denoiseFromDissolved(
+    const Source& raw, cv::Mat preprocessed, bool ownsPreprocessed,
+    const DenoiseConfig& config,double mapResolution) {
 #ifdef SHOW_DEBUG_IMAGES
     if (!isHeadlessMode()) {
         cv::Mat out;
@@ -473,13 +471,13 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     // gray islands. Reuse uniquely produced storage only when the crop
     // retains most of it; never modify the caller's raw/aligned raster.
     if(view.total()>1024U*1024U&&crop_components::grayThresholdEquivalent(view,rankThreshold)){
-        const bool owned=preprocessed.datastart!=raw.datastart;
+        const bool owned=ownsPreprocessed;
         if(owned && view.total()>=preprocessed.total()/2){
             rank=view;
             cv::threshold(rank,rank,rankThreshold,255,cv::THRESH_BINARY);
         }else cv::threshold(view,rank,rankThreshold,255,cv::THRESH_BINARY);
     }else{
-        rank=removeGrayIslands(view);
+        rank=MapPreprocessing::removeGrayIslands(view);
         cv::threshold(rank,rank,rankThreshold,255,cv::THRESH_BINARY);
     }
     view.release();
@@ -518,7 +516,8 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
         rank=Segmentation::removeSmallConnectedComponents(rank,"fixed",compOutMinSizePx,4,false);
     if (compOutMinSizePx > 0 && (cropInfo.left || cropInfo.right || cropInfo.top || cropInfo.bottom)) {
         cv::Mat observedOccupied;
-        cv::compare(raw, 190, observedOccupied, cv::CMP_LE);
+        if constexpr(std::is_same_v<Source,CompressedGray>) observedOccupied=raw.observedOccupied();
+        else cv::compare(raw, 190, observedOccupied, cv::CMP_LE);
         const cv::Mat fullLarge = Segmentation::removeSmallConnectedComponents(
             observedOccupied, "fixed", compOutMinSizePx, 4, false);
         const cv::Rect roi(cropInfo.left, cropInfo.top, rank.cols, rank.rows);
@@ -551,7 +550,6 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
             : cv::connectedComponentsWithStats(originalCropObstacles, labels, stats, centroids, 4, CV_32S);
         const double minSpanPx = std::sqrt(config.compOutMinAreaM2) / mapResolution;
         const cv::Rect crop(cropInfo.left, cropInfo.top, rank.cols, rank.rows);
-        const cv::Mat observed = raw(crop); // read-only ROI, threshold locally
         for (int i = 1; i < n; ++i) {
             const int a = cropComponents ? cropComponents->components()[i-1].area
                                          : stats.at<int>(i, cv::CC_STAT_AREA);
@@ -566,7 +564,7 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
                 cropComponents->paint(component, i-1, uchar(255), box.tl());
             } else component = labels(box) == i;
             if (cv::countNonZero(component & rank(box)) != 0) continue;
-            if (cv::countNonZero(component & (observed(box) <= 190)) != a) continue;
+            if (cv::countNonZero(component & (raw(box+crop.tl()) <= 190)) != a) continue;
             std::vector<cv::Point> points;
             cv::findNonZero(component, points);
             const auto size = cv::minAreaRect(points).size;
@@ -598,6 +596,22 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     // Финальная бинаризация.
     cv::threshold(rank, rank, config.rankBinaryThreshold, 1, cv::THRESH_BINARY);
     return { rank, cropInfo };
+}
+
+std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlone(
+    const cv::Mat& raw,const DenoiseConfig& config,double mapResolution) {
+    cv::Mat preprocessed=unknownRegionsDissolutionImpl(raw,false);
+    const bool owned=preprocessed.datastart!=raw.datastart;
+    return denoiseFromDissolved(raw,std::move(preprocessed),owned,config,mapResolution);
+}
+
+std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedOwned(
+    cv::Mat1b owned,const CompressedGray& original,const DenoiseConfig& config,double mapResolution) {
+    CV_Assert(original.mixed() && owned.size()==original.size());
+    // CompressedGray retains the exact source samples while this buffer is
+    // overwritten, including when component dissolution falls back to tiles.
+    cv::Mat preprocessed=tiled_unknown::dissolveMixed(original,1024,std::move(owned));
+    return denoiseFromDissolved(original,std::move(preprocessed),true,config,mapResolution);
 }
 
 double MapPreprocessing::mapAlign(const cv::Mat &raw, cv::Mat &out, const AlignmentConfig &config)

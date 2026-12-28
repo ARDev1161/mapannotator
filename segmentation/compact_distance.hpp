@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <variant>
 #include <vector>
 #include <opencv2/core.hpp>
@@ -34,13 +35,66 @@ class Field {
         U16 squared;
         F32 values;
     };
+    // Each 8x8 micro-tile may be constant, depend only on x, depend
+    // only on y, or retain all values. This is lossless and offers bounded
+    // random access without traversing RLE chains on every frontier step.
+    template<class T> struct AxisValues {
+        static constexpr int block=8,shift=3,mask=7;
+        static constexpr uint16_t offsetMask=(1u<<14)-1;
+        int width=0,blockCols=0;
+        std::vector<uint16_t> index;
+        std::vector<T> values;
+        static std::optional<AxisValues> encode(const std::vector<T>& input,int w,int h){
+            AxisValues out;out.width=w;out.blockCols=(w+mask)>>shift;
+            out.index.reserve(size_t(out.blockCols)*((h+mask)>>shift));
+            for(int y=0;y<h;y+=block)for(int x=0;x<w;x+=block){
+                int bw=std::min(block,w-x),bh=std::min(block,h-y);
+                const T* first=input.data()+size_t(y)*w+x;
+                bool horizontal=true,vertical=true;
+                for(int j=0;j<bh&&(horizontal||vertical);++j){
+                    const auto* row=first+size_t(j)*w;
+                    for(int k=0;k<bw;++k){
+                        horizontal &= row[k]==first[k];
+                        vertical &= row[k]==row[0];
+                        if(!horizontal&&!vertical)break;
+                    }
+                }
+                CV_DbgAssert(out.values.size()<=offsetMask);
+                unsigned mode=horizontal?(vertical?1u:2u):(vertical?3u:0u);
+                out.index.push_back(uint16_t(out.values.size()|(mode<<14)));
+                if(mode==1)out.values.push_back(first[0]);
+                else if(mode==2)out.values.insert(out.values.end(),first,first+bw);
+                else if(mode==3)for(int j=0;j<bh;++j)out.values.push_back(first[size_t(j)*w]);
+                else for(int j=0;j<bh;++j)
+                    out.values.insert(out.values.end(),first+size_t(j)*w,first+size_t(j)*w+bw);
+            }
+            if((out.index.size()*sizeof(uint16_t)+out.values.size()*sizeof(T))*100>=input.size()*sizeof(T)*85)
+                return std::nullopt;
+            out.values.shrink_to_fit();
+            return out;
+        }
+        T at(int y,int x)const{
+            uint16_t desc=index[size_t(y>>shift)*blockCols+(x>>shift)];
+            const T* base=values.data()+(desc&offsetMask);
+            switch(desc>>14){
+                case 1:return base[0];
+                case 2:return base[x&mask];
+                case 3:return base[y&mask];
+                default:return base[(y&mask)*std::min(block,width-(x&~mask))+(x&mask)];
+            }
+        }
+        size_t payload()const{return index.size()*sizeof(uint16_t)+values.size()*sizeof(T);}
+    };
+    using Axis8=AxisValues<uint8_t>;
+    using Axis16=AxisValues<uint16_t>;
+    struct AxisIndexed8 {Axis8 indices; U16 squared; F32 values;};
     struct DictionaryScratch {
         std::array<uint16_t,65536> code;
         DictionaryScratch(){code.fill(65535);}
     };
     struct Tile {
         int width=0,height=0;
-        std::variant<float,U8,U16,F32,Indexed8> data{0.f};
+        std::variant<float,U8,U16,F32,Indexed8,Axis8,Axis16,AxisIndexed8> data{0.f};
 
         void encode(const cv::Mat1f& a, DictionaryScratch& scratch) {
             width=a.cols;height=a.rows;
@@ -60,7 +114,7 @@ class Field {
                             out[k++]=static_cast<uint8_t>(q);
                         }
                     }
-                    if(exact){data=std::move(out);return;}
+                    if(exact){if(auto a=Axis8::encode(out,width,height))data=std::move(*a);else data=std::move(out);return;}
                 } else {
                     U16 out(a.total());size_t k=0;
                     for(int y=0;y<a.rows&&exact;++y) {
@@ -96,10 +150,13 @@ class Field {
                                 indexed.squared.shrink_to_fit();
                                 indexed.values.reserve(indexed.squared.size());
                                 for(uint16_t q:indexed.squared)indexed.values.push_back(lut[q]);
-                                data=std::move(indexed);return;
+                                if(auto axis=Axis8::encode(indexed.indices,width,height))
+                                    data=AxisIndexed8{std::move(*axis),std::move(indexed.squared),std::move(indexed.values)};
+                                else data=std::move(indexed);
+                                return;
                             }
                         }
-                        data=std::move(out);return;
+                        if(auto axis=Axis16::encode(out,width,height))data=std::move(*axis);else data=std::move(out);return;
                     }
                 }
             }
@@ -116,6 +173,9 @@ class Field {
             if(auto p=std::get_if<U8>(&data))return roots()[(*p)[i]];
             if(auto p=std::get_if<U16>(&data))return roots()[(*p)[i]];
             if(auto p=std::get_if<Indexed8>(&data))return p->values[p->indices[i]];
+            if(auto p=std::get_if<Axis8>(&data))return roots()[p->at(y,x)];
+            if(auto p=std::get_if<Axis16>(&data))return roots()[p->at(y,x)];
+            if(auto p=std::get_if<AxisIndexed8>(&data))return p->values[p->indices.at(y,x)];
             if(auto p=std::get_if<F32>(&data))return (*p)[i];
             return std::get<float>(data);
         }
@@ -131,13 +191,19 @@ class Field {
             } else if(auto p=std::get_if<Indexed8>(&data)) {
                 const auto* s=p->indices.data()+i;
                 for(int k=0;k<n;++k)dst[k]=p->values[s[k]];
+            } else if(auto p=std::get_if<Axis8>(&data)){
+                for(int k=0;k<n;++k)dst[k]=lut[p->at(y,x+k)];
+            } else if(auto p=std::get_if<Axis16>(&data)){
+                for(int k=0;k<n;++k)dst[k]=lut[p->at(y,x+k)];
+            } else if(auto p=std::get_if<AxisIndexed8>(&data)){
+                for(int k=0;k<n;++k)dst[k]=p->values[p->indices.at(y,x+k)];
             } else if(auto p=std::get_if<F32>(&data))
                 std::copy_n(p->data()+i,n,dst);
             else
                 std::fill_n(dst,n,std::get<float>(data));
         }
         bool squaredAvailable()const {
-            if(std::holds_alternative<U8>(data)||std::holds_alternative<U16>(data)||std::holds_alternative<Indexed8>(data))return true;
+            if(std::holds_alternative<U8>(data)||std::holds_alternative<U16>(data)||std::holds_alternative<Indexed8>(data)||std::holds_alternative<Axis8>(data)||std::holds_alternative<Axis16>(data)||std::holds_alternative<AxisIndexed8>(data))return true;
             if(const auto* c=std::get_if<float>(&data)){
                 if(*c<0.f||*c>roots().back())return false;
                 unsigned q=static_cast<unsigned>((*c)*(*c)+.5f);
@@ -154,6 +220,12 @@ class Field {
             else if(auto p=std::get_if<Indexed8>(&data)) {
                 const auto* s=p->indices.data()+i;
                 for(int k=0;k<n;++k)dst[k]=p->squared[s[k]];
+            } else if(auto p=std::get_if<Axis8>(&data)){
+                for(int k=0;k<n;++k)dst[k]=p->at(y,x+k);
+            } else if(auto p=std::get_if<Axis16>(&data)){
+                for(int k=0;k<n;++k)dst[k]=p->at(y,x+k);
+            } else if(auto p=std::get_if<AxisIndexed8>(&data)){
+                for(int k=0;k<n;++k)dst[k]=p->squared[p->indices.at(y,x+k)];
             } else {
                 float c=std::get<float>(data);
                 std::fill_n(dst,n,static_cast<uint16_t>(c*c+.5f));
@@ -164,6 +236,9 @@ class Field {
             if(auto p=std::get_if<U16>(&data))return p->size()*sizeof(uint16_t);
             if(auto p=std::get_if<F32>(&data))return p->size()*sizeof(float);
             if(auto p=std::get_if<Indexed8>(&data))return p->indices.size()+p->squared.size()*sizeof(uint16_t)+p->values.size()*sizeof(float);
+            if(auto p=std::get_if<Axis8>(&data))return p->payload();
+            if(auto p=std::get_if<Axis16>(&data))return p->payload();
+            if(auto p=std::get_if<AxisIndexed8>(&data))return p->indices.payload()+p->squared.size()*sizeof(uint16_t)+p->values.size()*sizeof(float);
             return sizeof(float);
         }
     };
