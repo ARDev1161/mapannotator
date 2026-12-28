@@ -218,8 +218,8 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                        int chain_method = cv::CHAIN_APPROX_SIMPLE,
                                        const zone_filters::Pipeline *zoneFilters = nullptr)
 {
-    cv::Mat raw8u;
-    raw.convertTo(raw8u, CV_8UC1);
+    // The OccupancyGrid conversion already supplied an 8-bit matrix.
+    const cv::Mat1b raw8u = raw;
 
     cv::Mat aligned;
     double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
@@ -286,7 +286,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     buildGraph(graph, zones, segmentation, mapInfo, labels.centroids,
                snapshot ? &snapshot->tracker : nullptr);
 
-    cv::Mat baseImage = aligned.empty() ? cv::Mat(raw.clone()) : aligned.clone();
+    cv::Mat baseImage = aligned.empty() ? cv::Mat(raw) : aligned;
     if (baseImage.channels() > 1)
         cv::cvtColor(baseImage, baseImage, cv::COLOR_BGR2GRAY);
     cv::Mat vis = renderZonesOverlay(zones, baseImage, crop, 0.65);
@@ -294,7 +294,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
     unknown_preview::restore(vis, raw_unknown, alignmentAngle,
                              {crop.left, crop.top, vis.cols, vis.rows});
     if (vis_out) {
-        *vis_out = vis.clone();
+        *vis_out = std::move(vis);
     }
 
     PDDLGenerator gen(graph, snapshot != nullptr);

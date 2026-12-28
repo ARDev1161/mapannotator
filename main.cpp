@@ -157,8 +157,8 @@ int main(int argc, char** argv) try
     if (seedClearancePx <= 0.0 && seedClearanceMeters > 0.0 && mapInfo.resolution > 0.0)
         seedClearancePx = seedClearanceMeters / mapInfo.resolution;
 
-    cv::Mat raw8u;
-    raw.convertTo(raw8u, CV_8UC1);
+    // imread(IMREAD_GRAYSCALE) already returns an 8-bit raster.
+    const cv::Mat raw8u = raw;
 
     // выравнивание карты(поворот)
     cv::Mat aligned;

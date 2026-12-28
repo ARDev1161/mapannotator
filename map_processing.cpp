@@ -278,20 +278,16 @@ cv::Mat renderZonesOverlay(const std::vector<ZoneMask> &zones,
                            double alpha) {
   CV_Assert(!baseImage.empty());
 
-  cv::Mat baseColor;
-  if (baseImage.channels() == 1)
-    cv::cvtColor(baseImage, baseColor, cv::COLOR_GRAY2BGR);
-  else if (baseImage.channels() == 3)
-    baseColor = baseImage.clone();
-  else
-    baseColor = baseImage.clone();
-
-  cv::Rect roi(cropInfo.left, cropInfo.top,
-               baseColor.cols - cropInfo.left - cropInfo.right,
-               baseColor.rows - cropInfo.top - cropInfo.bottom);
-
+  const cv::Rect roi(cropInfo.left, cropInfo.top,
+               baseImage.cols - cropInfo.left - cropInfo.right,
+               baseImage.rows - cropInfo.top - cropInfo.bottom);
   CV_Assert(roi.width > 0 && roi.height > 0);
-  cv::Mat roiView = baseColor(roi);
+  // Convert only the visible crop; the input is never modified.
+  cv::Mat roiView;
+  if (baseImage.channels() == 1)
+    cv::cvtColor(baseImage(roi), roiView, cv::COLOR_GRAY2BGR);
+  else
+    roiView = baseImage(roi);
   cv::Mat tinted = roiView.clone();
 
   cv::Mat3b tintedImage = tinted;
@@ -345,9 +341,9 @@ static void annotateGraph(ZoneGraph &graph, const std::string &rulefile, trackin
 //--------------------------------------------------------------------------
 //  buildGraph()
 //--------------------------------------------------------------------------
-void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
-                cv::Mat1i zonesMat, const MapInfo &mapParams,
-                std::unordered_map<int, cv::Point> centroids, tracking::Tracker* tracker) {
+void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
+                const cv::Mat1i &zonesMat, const MapInfo &mapParams,
+                const std::unordered_map<int, cv::Point> &centroids, tracking::Tracker* tracker) {
   auto add = [&](ZoneId id, ZoneType t, cv::Point2d c, double area,
                  double perimeter) {
     graphOut.addNode(id, t, area, perimeter, c,
@@ -444,41 +440,46 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   cv::Mat1f dist;
   cv::distanceTransform(freeMask, dist, cv::DIST_L2, cv::DIST_MASK_PRECISE);
 
-  // W: the largest clearance reachable within the window through free space
-  // (dilating only inside free space, so it does not leak through walls).
-  cv::Mat Wm = dist.clone(), grown;
-  const cv::Mat wallMask = freeMask == 0;
   const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
-  const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
-  for (int i = 0; i < steps; ++i) {
-    cv::dilate(Wm, grown, kernel);
-    cv::max(Wm, grown, Wm);
-    Wm.setTo(0.0f, wallMask);
-  }
-  const cv::Mat1f W = Wm;
-
-  // Zone cores: clearance close to the local maximum.
-  cv::Mat1b core(rows, cols, uchar(0));
-  for (int y = 0; y < rows; ++y) {
-    const float *d = dist.ptr<float>(y), *w = W.ptr<float>(y);
-    uchar *c = core.ptr<uchar>(y);
-    for (int x = 0; x < cols; ++x)
-      c[x] = (d[x] > 2.0f && w[x] > 0.0f && d[x] > params.clearanceCutRatio * w[x]) ? 255 : 0;
-  }
-  cv::Mat coreLab, stats, centres;
-  const int nCore = connectedComponentsWithStatsST(core, coreLab, stats, centres, 8, CV_32S);
   const double px2 = res * res;
-  const int minCorePx = std::max(1, static_cast<int>(std::lround(params.minCoreAreaM2 / px2)));
-  std::vector<int> remap(static_cast<size_t>(std::max(nCore, 1)), 0);
   int nextLabel = 0;
-  for (int c = 1; c < nCore; ++c)
-    if (stats.at<int>(c, cv::CC_STAT_AREA) >= minCorePx)
-      remap[c] = ++nextLabel;
-
-  cv::Mat1i lab(rows, cols, 0);
-  for (int y = 0; y < rows; ++y)
-    for (int x = 0; x < cols; ++x)
-      if (int c = coreLab.at<int>(y, x)) lab(y, x) = remap[c];
+  cv::Mat1i lab;
+  {
+    cv::Mat1b core(rows, cols, uchar(0));
+    {
+      // The structuring element contains its centre. A dilation is already
+      // >= the old value, so the additional elementwise max was redundant.
+      // Reuse two buffers and release them before component labelling.
+      cv::Mat Wm = dist.clone(), grown;
+      const cv::Mat wallMask = freeMask == 0;
+      const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
+      for (int i = 0; i < steps; ++i) {
+        cv::dilate(Wm, grown, kernel);
+        grown.setTo(0.0f, wallMask);
+        std::swap(Wm, grown);
+      }
+      const cv::Mat1f W = Wm;
+      for (int y = 0; y < rows; ++y) {
+        const float *d = dist.ptr<float>(y), *w = W.ptr<float>(y);
+        uchar *c = core.ptr<uchar>(y);
+        for (int x = 0; x < cols; ++x)
+          c[x] = (d[x] > 2.0f && w[x] > 0.0f && d[x] > params.clearanceCutRatio * w[x]) ? 255 : 0;
+      }
+    }
+    cv::Mat stats, centres;
+    // The component raster is no longer needed after remapping. Reuse it as
+    // the first-growth label matrix instead of allocating a second CV_32S map.
+    const int nCore = connectedComponentsWithStatsST(core, lab, stats, centres, 8, CV_32S);
+    const int minCorePx = std::max(1, static_cast<int>(std::lround(params.minCoreAreaM2 / px2)));
+    std::vector<int> remap(static_cast<size_t>(std::max(nCore, 1)), 0);
+    for (int c = 1; c < nCore; ++c)
+      if (stats.at<int>(c, cv::CC_STAT_AREA) >= minCorePx)
+        remap[c] = ++nextLabel;
+    for (int y = 0; y < rows; ++y) {
+      int *row = lab.ptr<int>(y);
+      for (int x = 0; x < cols; ++x) row[x] = remap[row[x]];
+    }
+  }
 
   // Flood the rest of `area` from the labelled cores, widest places first:
   // fronts meet at the narrowest point between two cores.
@@ -595,8 +596,8 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       Wz.setTo(0.0f, outside);
       for (int i = 0; i < splitSteps; ++i) {
         cv::dilate(Wz, g, kernel);
-        cv::max(Wz, g, Wz);
-        Wz.setTo(0.0f, outside);
+        g.setTo(0.0f, outside);
+        std::swap(Wz, g);
       }
       const cv::Mat1f Wzf = Wz;
       cv::Mat1b subRoi(roi.height, roi.width, uchar(0));
