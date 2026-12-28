@@ -2,15 +2,15 @@ digraph SemanticActions {
     rankdir=LR;
     node [shape=box, style="rounded,filled", fillcolor="#f8f9fa", color="#5f3dc4", fontname="Helvetica"];
 
-    step1 [label="1. Чтение карты\nPGM + map.yaml"];
-    step2 [label="2. Нормализация позы\nвыравнивание стен"];
-    step3 [label="3. Очистка карты\nранговый фильтр + обрезка"];
-    step4 [label="4. Карта расстояний\nдо препятствий"];
-    step5 [label="5. Ядра и рост зон\nпо клиренсу пути"];
-    step6 [label="6. Слияние малых зон\nлокальное разделение больших"];
-    step7 [label="7. Построение графа\nсмежность + метрические атрибуты"];
-    step8 [label="8. Семантическая классификация\nZoneClassifier по правилам"];
-    step9 [label="9. Планировочные артефакты\nPDDL + превью"];
+    step1 [label="1. Read map\nPGM + map.yaml"];
+    step2 [label="2. Normalize orientation\nwall alignment"];
+    step3 [label="3. Clean map\nrank filter + crop"];
+    step4 [label="4. Distance map\nto obstacles"];
+    step5 [label="5. Cores and zone growth\nby path clearance"];
+    step6 [label="6. Merge small zones\nsplit large zones locally"];
+    step7 [label="7. Build graph\nadjacency + metric attributes"];
+    step8 [label="8. Semantic classification\nrule-based ZoneClassifier"];
+    step9 [label="9. Planning artifacts\nPDDL + previews"];
 
     step1 -> step2 -> step3 -> step4;
     step4 -> step5 -> step6;

@@ -1,72 +1,75 @@
 # Map Annotator
 
-Инструмент для семантической сегментации двумерных карт помещений, построения
-графа зон и генерации описаний задач в формате PDDL для экспериментов с
-планированием траекторий роботов. Проект можно запускать как из консоли, так и
-в виде ROS 2 ноды, потребляющей `nav_msgs/OccupancyGrid`.
+A tool for semantic segmentation of two-dimensional indoor maps, building zone
+graphs, and generating PDDL problem descriptions for robot path-planning
+experiments. It can run either as a command-line application or as a ROS 2 node
+that consumes `nav_msgs/OccupancyGrid` messages.
 
-## Возможности
+## Features
 
-- нормализация карты, удаление шума и корректировка занятых/свободных областей;
-- сегментация свободного пространства по нормализованному клиренсу;
-- построение графа смежности зон с привязкой к мировым координатам и правилами
-  семантической классификации (`config/rules.yaml`);
-- генерация PDDL-задач и цветовых превью с отображением графа;
-- ROS 2 нода, публикующая результат в `/pddl/map` и `/mapannotator/segmentation`.
+- Map normalization, noise removal, and correction of occupied and free areas.
+- Free-space segmentation based on normalized clearance.
+- A zone adjacency graph in world coordinates, with rule-based semantic
+  classification (`config/rules.yaml`).
+- PDDL problem generation and color previews with graph overlays.
+- A ROS 2 node that publishes results to `/pddl/map` and
+  `/mapannotator/segmentation`.
 
-## Архитектура
+## Architecture
 
-![Архитектура пайплайна](docs/architecture.png)
+![Pipeline architecture](docs/architecture.png)
 
-1. Источники карты: из файла `PGM` (+ `map.yaml`) или из ROS 2.
-2. Предобработка (`preparing/`, `utils.hpp`): выравнивание стен, денойзинг,
-   морфология. Обход серых островков использует горизонтальные интервалы
-   вместо очереди всех пикселей.
-3. Сегментация: нормализованный клиренс, ядра по карте расстояний,
-   рост зон по минимальному клиренсу пути, слияние малых зон и локальное
-   повторное разделение больших. Отдельные полностью наблюдаемые
-   прямоугольные комнаты восстанавливаются по свободным пикселям.
-   Маски зон хранятся без потерь как упорядоченные по строкам RLE-интервалы
-   [x0, x1) в общем координатном кадре; площадь, центроид и наложение
-   вычисляются напрямую. Растр строится только локально, если он нужен
-   OpenCV для контуров или граничных фильтров.
-4. Построение графа (`mapgraph/`): расчет смежности, преобразование пикселей в
-   мировые координаты, классификация правилом (`ZoneClassifier`).
-   Смежность вычисляется напрямую по RLE-интервалам двух соседних строк;
-   центроиды хранятся как координаты, без полноразмерных матриц.
-5. Выходы (`pddl/`, `visualization.hpp`, `ros2_node.cpp`): PDDL, визуализация и
-   публикация в ROS 2.
+1. **Map input:** a PGM file with `map.yaml`, or a ROS 2 message.
+2. **Preprocessing** (`preparing/`, `utils.hpp`): wall alignment, denoising,
+   and morphology. Gray-island traversal uses horizontal runs instead of
+   queuing every pixel.
+3. **Segmentation:** normalized clearance, cores derived from the distance map,
+   zone growth prioritized by minimum clearance along the path, merging small
+   zones, and local secondary splitting of large zones. Separate, fully
+   observed rectangular rooms are recovered from their free-space pixels.
+   Zone masks are stored losslessly as row-ordered RLE intervals `[x0, x1)`
+   in a common coordinate frame. Area, centroids, and overlays are computed
+   directly from these intervals. Rasters are materialized only locally when
+   OpenCV needs them for contour extraction or boundary filters.
+4. **Graph construction** (`mapgraph/`): adjacency, pixel-to-world coordinate
+   conversion, and rule-based classification (`ZoneClassifier`). Adjacency
+   is computed directly from RLE intervals in two neighboring rows. Centroids
+   are stored as coordinates rather than full-size matrices.
+5. **Outputs** (`pddl/`, `visualization.hpp`, `ros2_node.cpp`): PDDL,
+   visualization, and ROS 2 publication.
 
-## Последовательность семантических действий
+## Semantic processing sequence
 
-![Семантические шаги](docs/semantic_actions.png)
+![Semantic processing steps](docs/semantic_actions.png)
 
-1. Чтение карты и метаданных (`map.yaml` → `MapInfo`).
-2. Выравнивание и детектирование доминирующих стен (`MapPreprocessing::mapAlign`).
-3. Удаление шума + кадрирование (`generateDenoisedAlone`).
-4. Карта евклидовых расстояний до препятствий.
-5. Ядра и первоначальный рост по клиренсу пути.
-6. Слияние малых зон, локальное разделение больших, центроиды.
-7. Построение графа смежности и перевод координат в метрическое пространство.
-8. Семантическая классификация правилом (`ZoneClassifier`, `config/rules.yaml`).
-9. Генерация PDDL и визуализаций (`PDDLGenerator`, `colorizeSegmentation`).
+1. Read the map and metadata (`map.yaml` → `MapInfo`).
+2. Align the map and detect dominant walls (`MapPreprocessing::mapAlign`).
+3. Denoise and crop the map (`generateDenoisedAlone`).
+4. Compute Euclidean distances to obstacles.
+5. Identify cores and perform initial clearance-based growth.
+6. Merge small zones, split large zones locally, and compute centroids.
+7. Build the adjacency graph and convert coordinates to metric space.
+8. Classify zones using semantic rules (`ZoneClassifier`, `config/rules.yaml`).
+9. Generate PDDL and visualizations (`PDDLGenerator`, `colorizeSegmentation`).
 
-## Режим сегментации
+## Segmentation mode
 
-Единственный рабочий алгоритм — clearance.
-Legacy Gaussian сохранён в [архивной ветке archive/gaussian-legacy](https://github.com/ARDev1161/mapannotator/tree/archive/gaussian-legacy)
-на коммите [4474c71](https://github.com/ARDev1161/mapannotator/commit/4474c71af5b5a96f41c305f9cf715249c2866d3c)
-для воспроизводимости исследований. Он не является точной реализацией статьи Sharif et al.
+The only supported algorithm is `clearance`.
+The legacy Gaussian implementation is preserved for research reproducibility in
+the [archive/gaussian-legacy branch](https://github.com/ARDev1161/mapannotator/tree/archive/gaussian-legacy)
+at commit [4474c71](https://github.com/ARDev1161/mapannotator/commit/4474c71af5b5a96f41c305f9cf715249c2866d3c).
+It is not an exact implementation of the paper by Sharif et al.
 
-Удалите MAPANNOTATOR_METHOD=gaussian или замените на clearance;
-для ROS 2 используйте segmentation.method: clearance. Старые названия
-алгоритмов теперь отклоняются с диагностикой, а не молча переключаются.
-Параметры segmentation.max_iter, segmentation.sigma_step и
-segmentation.threshold больше не применяются. Параметры восстановления
-контуров, seed_clearance_m/seed_clearance_px, сохранены.
+Remove `MAPANNOTATOR_METHOD=gaussian` or replace it with `clearance`.
+For ROS 2, use `segmentation.method: clearance`. Legacy algorithm names
+are now rejected with an explanatory diagnostic instead of silently selecting
+another algorithm. The parameters `segmentation.max_iter`,
+`segmentation.sigma_step`, and `segmentation.threshold` no longer apply.
+The contour-recovery parameters `seed_clearance_m` and `seed_clearance_px`
+remain supported.
 
-Историческое [сравнение со статьёй](docs/comparison_2303_vs_mapannotator.md)
-относится к прежней реализации и не описывает рабочий алгоритм.
+The historical [comparison with the paper](docs/comparison_2303_vs_mapannotator.md)
+describes an earlier implementation, not the current production algorithm.
 
 ## Dependencies
 
@@ -87,7 +90,7 @@ cmake ..
 make
 ```
 
-If CMake cannot find OpenCV or yaml-cpp make sure the development packages are
+If CMake cannot find OpenCV or yaml-cpp, make sure the development packages are
 installed and that the libraries are discoverable via `CMAKE_PREFIX_PATH` or the
 `OpenCV_DIR`/`YAML_CPP_DIR` variables.
 
@@ -97,74 +100,79 @@ installed and that the libraries are discoverable via `CMAKE_PREFIX_PATH` or the
 ./mapannotator <map.pgm> [config.yaml]
 ```
 
-The program expects a grayscale map image in `.pgm` format and an optional YAML
-configuration. It outputs diagnostic information, generates a PDDL problem file
+The program expects a grayscale PGM map and an optional YAML configuration.
+It outputs diagnostic information, generates a PDDL problem description,
 and creates visual previews of the computed zones.
 
 ## Configuration
 
-- `map.yaml` — стандартный файл от SLAM/`map_server`, откуда читаются origin,
-  `resolution` и угол поворота. Эти данные сохраняются в `MapInfo` и
-  используются при переводе пикселей в мировые координаты.
-- `config/rules.yaml` — иерархия типов зон и набор приоритетных правил
-  классификатора. Доступные признаки: площадь `A`, аспект `AR`, окружность `C`,
-  количество соседей `N`, статистики ширины проходов `w_min`, `w_avg` и др.
-  Именно этот файл определяет семантику, попадающую в PDDL и визуализацию.
-- `ros2_node.cpp` экспортирует параметры, которые можно передавать через
+- `map.yaml` — the standard SLAM/`map_server` metadata file, which provides
+  the origin, `resolution`, and rotation angle. These values are stored in
+  `MapInfo` and used when converting pixels to world coordinates.
+- `config/rules.yaml` — the zone-type hierarchy and prioritized classification
+  rules. Available features include area `A`, aspect ratio `AR`, circularity
+  `C`, neighbor count `N`, passage-width statistics `w_min` and `w_avg`, and
+  others. This file determines the semantic information used in PDDL and
+  visualization.
+- `ros2_node.cpp` exposes parameters that can be set using
   `ros2 run ... --ros-args -p <name>:=<value>`:
   - `map_topic`, `pddl_topic`, `segmentation_topic`;
   - `denoise.rank_binary_threshold`, `denoise.comp_out_min_area_m2`,
     `denoise.comp_in_min_area_m2`;
   - `dilate.kernel_size`, `dilate.iterations`;
   - `alignment.enable`;
-  - segmentation.method — только clearance;
-  - segmentation.clearance_cut_ratio, segmentation.clearance_window_m,
-    segmentation.min_core_area_m2, segmentation.min_zone_area_m2,
-    segmentation.split_min_area_m2, segmentation.split_window_m,
-    segmentation.split_min_part_m2;
-  - segmentation.seed_clearance_m (или seed_clearance_px) — минимальный
-    зазор для восстановления наблюдаемых замкнутых областей; при CLI также
-    можно задать robot.radius/robot.diameter. Это не универсальная
-    проверка проходимости всех зон.
-  - `start_zone`, `goal_zone` (имена в генерируемой PDDL).
+  - `segmentation.method` — only `clearance`;
+  - `segmentation.clearance_cut_ratio`, `segmentation.clearance_window_m`,
+    `segmentation.min_core_area_m2`, `segmentation.min_zone_area_m2`,
+    `segmentation.split_min_area_m2`, `segmentation.split_window_m`,
+    `segmentation.split_min_part_m2`;
+  - `segmentation.seed_clearance_m` (or `seed_clearance_px`) — minimum
+    clearance for recovery of fully observed enclosed areas. The CLI also
+    supports `robot.radius`/`robot.diameter`. This is not a general
+    traversability check for every zone.
+  - `start_zone`, `goal_zone` — names used in the generated PDDL.
 
-## Структура каталогов
+## Directory structure
 
 ```text
 .
-├── CMakeLists.txt          # сборка CLI и ROS-обвязки
-├── config/                 # правила классификации зон (rules.yaml)
-├── docs/                   # диаграммы пайплайна и сравнения архитектур
-├── mapgraph/               # структура графа зон и экспортеры dot/png
-├── pddl/                   # генерация PDDL (PDDLGenerator)
-├── preparing/              # стадия предобработки карты
-├── scripts/                # вспомогательные утилиты (batch_segment.py)
-├── segmentation/           # сегментация свободного пространства
-├── test_maps/              # тестовые карты для отладки и бенчмарков
-├── thirdparty/             # внешние зависимости (exprtk.hpp)
-├── utils.hpp               # общие helpers, используемые по всему проекту
-├── visualization.hpp       # формирование цветовых наложений
-├── ros2_node.cpp           # входная точка ROS 2 ноды
-├── main.cpp                # CLI-интерфейс
-├── default.yml             # минимальный конфиг по умолчанию
-├── batch_results*/         # артефакты пакетного запуска (gitignored)
-└── build/                  # артефакты сборки (gitignored)
+├── CMakeLists.txt          # CLI and ROS 2 build configuration
+├── config/                 # zone classification rules (rules.yaml)
+├── docs/                   # pipeline and architecture comparison diagrams
+├── mapgraph/               # zone graph data structures and DOT/PNG exporters
+├── pddl/                   # PDDL generation (PDDLGenerator)
+├── preparing/              # map preprocessing
+├── scripts/                # helper tools (batch_segment.py)
+├── segmentation/           # free-space segmentation
+├── test_maps/              # maps for debugging and benchmarking
+├── thirdparty/             # external dependencies (exprtk.hpp)
+├── utils.hpp               # common utilities
+├── visualization.hpp       # color overlays
+├── ros2_node.cpp           # ROS 2 node entry point
+├── main.cpp                # CLI entry point
+├── default.yml             # minimal default configuration
+├── batch_results*/         # batch output (gitignored)
+└── build/                  # build artifacts (gitignored)
 ```
 
-Ключевые каталоги:
+Key directories:
 
-- `segmentation/` — алгоритмы поиска семян, роста регионов и классификации.
-- `mapgraph/` — графовая модель зон, преобразование координат и экспорт в DOT.
-- `pddl/` — текстовые генераторы задач на основании полученного графа.
-- `config/` — пример конфигурации правил (`rules.yaml`), который можно менять под свои классы зон.
-- `docs/` — визуальные материалы и диаграммы, на которые ссылаются разделы выше.
-- `scripts/` — офлайн-инструменты, например `batch_segment.py` для прогонов по `test_maps`.
-- `test_maps/` — эталонные карты; структура подпапок сохраняется в `batch_results`.
+- `segmentation/` — seed detection, region growth, and classification algorithms.
+- `mapgraph/` — zone graph model, coordinate conversion, and DOT export.
+- `pddl/` — text generators for planning problems based on the zone graph.
+- `config/` — an example rules configuration (`rules.yaml`), which can be
+  adapted to custom zone types.
+- `docs/` — visual material and diagrams referenced above.
+- `scripts/` — offline tools such as `batch_segment.py`, which runs the
+  segmenter against maps in `test_maps`.
+- `test_maps/` — reference maps; the batch tool preserves their subdirectory
+  structure in `batch_results`.
 
-### Пакетный запуск без ROS 2
+### Batch processing without ROS 2
 
-Сборка ROS 2 не обязательна для тестов. После компиляции CLI (`build/mapannotator`)
-можно прогнать все `.pgm` (включая вложенные подпапки) из каталога `test_maps`:
+ROS 2 is not required for testing. After building the CLI
+(`build/mapannotator`), run it against all PGM files in the `test_maps`
+directory, including nested subdirectories:
 
 ```bash
 python scripts/batch_segment.py \
@@ -174,13 +182,13 @@ python scripts/batch_segment.py \
     --clean-artifacts
 ```
 
-Для каждой карты скрипт сохраняет stdout/stderr, извлечённый PDDL, копии
-`graph.dot`, `graph_preview.png`, `segmentation_overlay.png`, а также summary YAML. Структура подпапок
-в `test_maps` сохраняется в `batch_results`. Если рядом с `.pgm` лежит
-`map.yaml`/`map.yml` или файл с тем же именем и расширением `.yaml`/`.yml`,
-он будет подставлен автоматически; при отсутствии такого файла скрипт подставит
-`default.yml`. Для кастомного конфигурационного файла можно
-передать `--config path/to/custom.yml`.
+For each map, the script saves stdout and stderr, extracts the PDDL, copies
+`graph.dot`, `graph_preview.png`, and `segmentation_overlay.png`, and creates
+a YAML summary. The `test_maps` directory hierarchy is preserved in
+`batch_results`. A neighboring `map.yaml`/`map.yml`, or a YAML file with the
+same basename as the PGM, is used automatically. If no such file exists, the
+script uses `default.yml`. Specify a custom configuration with
+`--config path/to/custom.yml`.
 
 ## License
 
@@ -189,7 +197,7 @@ This project is distributed under the terms of the MIT license. See
 
 ## ROS 2 Integration
 
-When ROS 2 and the required message packages are available the project can be
+When ROS 2 and the required message packages are available, the project can be
 built with an additional node that consumes a `nav_msgs/OccupancyGrid` and
 publishes the generated PDDL.
 
@@ -203,28 +211,27 @@ make mapannotator_ros2
 ros2 run mapannotator mapannotator_ros2
 ```
 
-### Неизвестные области на изображении
+### Unknown areas in the visualization
 
-`segmentation_overlay.png` и изображение ROS `/mapannotator/segmentation`
-оставляют неизвестные клетки нейтрально-серыми (205), даже когда поверх них
-располагались заливка зоны или линии графа. Для PGM используется точное
-значение 205, для `OccupancyGrid` — исходное значение `-1`.
-После поворота маска переносится без интерполяции и смещается вместе с
-кадрированием. Повторная публикация расширившейся карты использует её новые
-наблюдения, а не накопленную маску. Это изменение только изображения:
-метки комнат, препятствия, PDDL и прежние контуры для rc_agent не меняются.
+`segmentation_overlay.png` and the ROS image topic
+`/mapannotator/segmentation` preserve unknown cells as neutral gray (205),
+even when a zone fill or graph edge is drawn over them. PGM images use the
+exact value 205, while `OccupancyGrid` messages use the original value `-1`.
+The mask is transformed without interpolation when rotating the image and is
+shifted together with cropping. When an expanded map is published again, its
+new observations are used rather than an accumulated mask. This changes only
+the visualization: room labels, obstacles, PDDL, and the existing contours
+provided to rc_agent remain unchanged.
 
+After orientation correction and cropping, contour and centroid coordinates
+are projected back into the map's original metric frame. Image rotation is
+accounted for around its center, and the ROI offset is expressed in the
+original map coordinates.
 
-Координаты контуров и центров после коррекции ориентации и кадрирования
-проецируются в исходную метрическую систему карты; поворот изображения
-учитывается вокруг его центра, а смещение ROI — в координатах исходной карты.
-
-
-Если после обычного поиска нет ни одного семени, допускается одно запасное
-семя для полностью измеренной прямоугольной комнаты с наблюдаемыми стенами.
-Это исключение не действует на повернутых кадрах, у неизвестной границы или
-при наличии другой измеренной свободной области за пределами кадрирования.
-
+If the ordinary search finds no seeds, one fallback seed is allowed for a
+fully observed rectangular room with observed walls. This exception does not
+apply to rotated frames, unknown boundaries, or maps with another observed
+free-space region outside the crop.
 
 ### Completely observed disconnected rooms
 
@@ -235,10 +242,10 @@ each room and retains the existing area and clearance limits. Unknown cells
 cannot serve as supporting wall evidence. The original filter and wall
 extension rules are unchanged, and existing seeded maps take the usual path.
 
-## Стабильные зоны (экспериментальный режим)
+## Stable zone IDs (experimental mode)
 
-По умолчанию сохранён прежний режим. Чтобы включить трекинг, добавьте в
-конфигурацию CLI (второй аргумент после PGM) следующий блок.
+The default behavior is unchanged. To enable tracking, add the following block
+to the CLI configuration file (the second argument, after the PGM):
 
 ```yaml
 tracking:
@@ -247,7 +254,7 @@ tracking:
   path: /tmp/beerbot-lab.zones.json
 ```
 
-Для ROS 2 те же параметры передаются при запуске.
+For ROS 2, pass the same parameters when starting the node:
 
 ```bash
 MAPANNOTATOR_HEADLESS=1 ros2 run mapannotator mapannotator_ros2 --ros-args \
@@ -256,58 +263,61 @@ MAPANNOTATOR_HEADLESS=1 ros2 run mapannotator mapannotator_ros2 --ros-args \
   -p tracking.path:=/tmp/beerbot-lab.zones.json
 ```
 
-Для постоянного хранения выберите доступный для записи каталог рядом с картой.
-У каждой карты должны быть свой файл и свой постоянный идентификатор.
-Один файл обслуживает один процесс. При смене помещения или системы координат
-перезапустите ноду с другой парой параметров. При несовпадении map_id или
-ошибке чтения обработка останавливается до перезаписи файла.
+For persistent storage, choose a writable directory near the map. Each map
+must have its own file and stable identifier. Only one process should use a
+given file. When changing rooms or coordinate frames, restart the node with
+a different pair of parameters. If the `map_id` does not match or reading the
+file fails, processing stops rather than overwriting the file.
 
-### Что меняется
+### What changes
 
-- До построения графа локальные метки заменяются постоянными ID. В PDDL
-  используется `zone_12`, класс задаётся отдельным предикатом, связи
-  публикуются в обе стороны. Если заданы `start_zone` и `goal_zone`,
-  используйте новые имена. Значения-заглушки по умолчанию не меняются.
-- В `/mapannotator/rc_agent_zones` поле `id` соответствует номеру PDDL.
-  Для ручной разметки остановите ноду, отредактируйте `name` и/или
-  `manual_type` в нужной записи JSON и вновь запустите ноду. Например,
-  `"name":"Кухня","manual_type":"Room.Kitchenette"`. Допустимы пути
-  из config/rules.yaml. Пустая строка снимает ручное назначение.
-  Имя для отображения не меняет символ в PDDL.
-- Повторная публикация той же сетки с новой меткой времени использует кэш
-  ROS 2 в памяти. После перезапуска сегментация строится заново и получает
-  ID из снимка. Изменение любого значения сетки запускает новый расчёт.
-- Смена известного автоматического типа требует трёх подтверждений.
-  В режиме CLI каждый запуск считается отдельным наблюдением.
+- Before graph construction, local labels are replaced by persistent IDs.
+  PDDL uses identifiers such as `zone_12`, class membership is represented
+  by a separate predicate, and connections are published in both directions.
+  If you specify `start_zone` and `goal_zone`, use the new names. The default
+  placeholder values do not change.
+- In `/mapannotator/rc_agent_zones`, the `id` field corresponds to the PDDL
+  numeric ID. To annotate manually, stop the node, edit `name` and/or
+  `manual_type` in the appropriate JSON entry, then restart the node. For
+  example, `"name":"Kitchen","manual_type":"Room.Kitchenette"`. Type paths
+  from `config/rules.yaml` are accepted. An empty string removes the manual
+  assignment. The display name does not change the PDDL symbol.
+- Publishing the same grid again with a new timestamp uses the in-memory
+  ROS 2 cache. After restarting, segmentation runs again and obtains IDs
+  from the snapshot. A change to any grid value triggers recomputation.
+- Changing a previously known automatically assigned type requires three
+  confirmations. In CLI mode, each invocation counts as a separate observation.
 
-### Как устроено сопоставление
+### How matching works
 
-Отпечаток включает ячейки мировой сетки с шагом 15 см и до 24 разнесённых
-локальных максимумов карты расстояний с просветом от 20 см. Радиусы измеряются
-в метрах до разбиения свободного пространства искусственными границами.
-Венгерский алгоритм сопоставляет пики по расстоянию и отношению радиусов,
-затем зоны по сумме сходства пиков (35%) и коэффициента Дайса (65%).
-При отсутствии пиков используется только перекрытие. Для зон от четырёх
-ячеек совпадения с IoU выше 0,5 имеют приоритет при назначении ID, особенно
-при полном совпадении. Сохраняются первый и ещё два различных предыдущих
-отпечатка в виде отрезков сетки (поле history). Снимки без этого поля
-по-прежнему читаются. История ограничена для каждого ID. Веса предварительные.
+A fingerprint contains cells from a 15 cm world-coordinate grid and up to 24
+spatially separated local maxima of the distance map with at least 20 cm
+clearance. Radii are measured in meters before free space is split by
+artificial boundaries. The Hungarian algorithm matches peaks by distance and
+radius ratio, then matches zones using a weighted combination of peak
+similarity (35%) and the Dice coefficient (65%). If no peaks are available,
+only overlap is used. For zones with at least four cells, matches with IoU
+above 0.5 receive priority when assigning IDs, especially exact matches.
 
-При пустой сегментации или потере изолированной комнаты проверяются границы
-на исходной карте без поворота. Восстанавливаются до 16 прямоугольных
-комнат с полностью наблюдаемыми стенами и свободной внутренней кромкой,
-если препятствия занимают не более 10% площади. Маски исключают препятствия.
-Для остальных конфигураций используется обычная сегментация.
+The first fingerprint and two additional distinct previous fingerprints are
+stored as grid runs in the `history` field. Snapshots without this field
+remain readable. History is bounded per ID. The weights are preliminary.
 
-Состояния в JSON — active, merged и missing. При обнаруженном слиянии
-сохраняются прежние отпечатки обеих зон. Номера пропавших зон не выдаются
-повторно новым зонам. История пока не очищается автоматически. В снимке
-хранятся отпечатки для сопоставления, а точные текущие контуры доступны
-в сообщении ROS 2. Полностью непересекающиеся зоны не сопоставляются.
-Значительные деформации после loop closure и разделение открытых залов
-требуют проверки на записях SLAM.
+If segmentation returns no zones or loses an isolated room, boundaries are
+checked against the original unrotated map. Up to 16 rectangular rooms can
+be recovered when their walls are fully observed and the inner rim is free,
+provided that obstacles occupy no more than 10% of the room area. Masks
+exclude obstacles. Other configurations use ordinary segmentation.
 
-### Проверка
+The JSON states are `active`, `merged`, and `missing`. When a merge is
+detected, the previous fingerprints of both zones are retained. IDs of
+missing zones are not reused for new zones. History is not yet cleaned up
+automatically. Snapshots store matching fingerprints; exact current contours
+are available in the ROS 2 message. Completely non-overlapping zones are
+not matched. Major deformations after loop closure and splitting open halls
+require further validation on recorded SLAM data.
+
+### Testing
 
 ```bash
 cmake -S . -B build -DMAPANNOTATOR_BUILD_ROS2=OFF -DBUILD_TESTING=ON
@@ -315,50 +325,55 @@ cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
 
-Отдельная проверка трекера на 120 синтетических зонах со случайными пропусками,
-сдвигом границ, потерей пиков и перестановкой меток запускается без OpenCV.
+A separate tracker stress test runs without OpenCV and covers 120 synthetic
+zones with random missing cells, boundary shifts, peak loss, and shuffled
+labels:
 
 ```bash
 g++ -std=c++17 -O2 tracking/tracker.cpp tests/tracking_stress.cpp -o /tmp/tracking_stress
 /tmp/tracking_stress
 ```
 
-## Фильтры зон (необязательные)
+## Optional zone filters
 
-Фильтры применяются после сегментации и не зависят от её метода: каждый получает
-маску зоны и маски входной карты (наблюдаемое свободное пространство и неизвестные
-клетки) в кадре зон и решает, оставить ли зону. Отклонённые зоны не попадают в граф,
-трекинг, PDDL и сообщение для rc_agent. По умолчанию фильтры выключены.
+Filters run after segmentation and are independent of the segmentation method.
+Each filter receives the zone mask and input-map masks (observed free space and
+unknown cells) in the zone coordinate frame, then decides whether to keep the
+zone. Rejected zones are excluded from the graph, tracking, PDDL, and rc_agent
+message. All filters are disabled by default.
 
-| Фильтр | Убирает | Параметры (по умолчанию) |
+| Filter | Removes | Parameters (defaults) |
 |---|---|---|
-| `unknown_fringe` | узкие полосы, у которых граница в основном неизвестность: лучи лидара через двери и окна в неисследованное пространство | `max_unknown_border` 0.4, `min_p90_clearance_m` 0.75 |
-| `min_clearance` | зоны, где нет клетки с таким просветом (робот не помещается) | `min_clearance_m` 0.25 |
+| `unknown_fringe` | Narrow strips whose boundary is mostly unknown, such as LiDAR rays through doors and windows into unexplored areas | `max_unknown_border` 0.4, `min_p90_clearance_m` 0.75 |
+| `min_clearance` | Zones that contain no cell with the required clearance (the robot does not fit) | `min_clearance_m` 0.25 |
 
-CLI: блок `zone_filters` в YAML-конфиге (пример в `default.yml`).
-ROS 2: `-p "zone_filters.enabled:=[unknown_fringe,min_clearance]"` и
-`-p zone_filters.unknown_fringe.max_unknown_border:=0.4` и т. п.
-Причина каждого удаления пишется в лог.
+CLI: use the `zone_filters` block in the YAML configuration (see `default.yml`).
+For ROS 2, use `-p "zone_filters.enabled:=[unknown_fringe,min_clearance]"` and,
+for example, `-p zone_filters.unknown_fringe.max_unknown_border:=0.4`.
+The reason for each removal is logged.
 
-Новый фильтр: класс-наследник `zone_filters::ZoneFilter` и запись в `registry()`
-в `zone_filters/zone_filters.cpp`; сегментацию менять не нужно.
+To add a new filter, derive a class from `zone_filters::ZoneFilter` and add it
+to `registry()` in `zone_filters/zone_filters.cpp`. No segmentation changes
+are required.
 
-### Малоресурсная headless-сборка
+### Low-resource headless build
 
-Для бортового компьютера можно собрать OpenCV без Qt/GTK, GDAL, DICOM и
-неиспользуемых кодеков. Штатная desktop-сборка не меняется. Пример для
-OpenCV 4.10.0 (исходники официального тега должны быть доступны локально):
+For an onboard computer, OpenCV can be built without Qt/GTK, GDAL, DICOM, or
+unused codecs. The standard desktop build is unchanged. The following example
+uses OpenCV 4.10.0; the source tree for the official tag must be available
+locally.
 
     sh scripts/build_minimal_opencv.sh /path/to/opencv /path/to/opencv-build /path/to/opencv-install
     cmake -S . -B build-embedded -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMAPANNOTATOR_BUILD_ROS2=OFF -DOpenCV_DIR=/path/to/opencv-install/lib/cmake/opencv4
     cmake --build build-embedded --parallel
     MAPANNOTATOR_HEADLESS=1 ./build-embedded/mapannotator map.pgm default.yml
 
-Для ROS 2 включите MAPANNOTATOR_BUILD_ROS2 (или используйте соответствующую
-сборку OpenCV в Yocto/colcon). Тесты сравнения скелетизации требуют
-дополнительный модуль ximgproc; он не нужен рабочим бинарникам.
+For ROS 2, enable `MAPANNOTATOR_BUILD_ROS2` (or use a corresponding OpenCV
+build in Yocto/colcon). Tests comparing skeletonization results require the
+additional `ximgproc` module; production binaries do not.
 
-Отдельные файлы graph.dot и graph_preview.png можно отключить параметром
-diagnostics.graph_files: false в конфигурации CLI или одноимённым ROS 2
-параметром. По умолчанию они генерируются как раньше; сегментация, PDDL,
-семантический граф и публикуемое изображение при отключении остаются.
+The standalone files `graph.dot` and `graph_preview.png` can be disabled by
+setting `diagnostics.graph_files: false` in the CLI configuration or by using
+the ROS 2 parameter of the same name. These files are still generated by
+default. Segmentation, PDDL, the semantic graph, and the published image are
+unchanged when the files are disabled.

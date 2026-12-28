@@ -3,15 +3,15 @@ digraph Architecture {
     node [shape=rectangle, style=filled, fillcolor="#f0f4ff", color="#4c6ef5", fontname="Helvetica"];
 
     subgraph cluster_inputs {
-        label="Источники карты";
+        label="Map input";
         style=filled;
         color="#d0d7ff";
-        pgm [label="PGM карта\n(main.cpp)"];
+        pgm [label="PGM map\n(main.cpp)"];
         ros [label="ROS 2 OccupancyGrid\n(ros2_node.cpp)"];
     }
 
     subgraph cluster_pre {
-        label="Предобработка";
+        label="Preprocessing";
         style=filled;
         color="#d3f9d8";
         align [label="MapPreprocessing::mapAlign\n(alignment)"];
@@ -20,7 +20,7 @@ digraph Architecture {
     }
 
     subgraph cluster_seg {
-        label="Сегментация";
+        label="Segmentation";
         style=filled;
         color="#ffe3e3";
         dist [label="Euclidean distance transform + local maxima"];
@@ -30,7 +30,7 @@ digraph Architecture {
     }
 
     subgraph cluster_graph {
-        label="Граф семантических зон";
+        label="Semantic zone graph";
         style=filled;
         color="#fff3bf";
         graphbuild [label="buildGraph\n(zonegraph + adjacency)"];
@@ -38,7 +38,7 @@ digraph Architecture {
     }
 
     subgraph cluster_outputs {
-        label="Выходы";
+        label="Outputs";
         style=filled;
         color="#dee2e6";
         pddl [label="PDDLGenerator\n(problem description)"];

@@ -1,91 +1,91 @@
-# Сравнение Map Annotator и статьи Sharif et al. (arXiv:2303.13798)
+# Comparison of Map Annotator and Sharif et al. (arXiv:2303.13798)
 
-> Исторический материал о прежней реализации, не описание рабочего Clearance. Legacy Gaussian сохранён в архивной ветке [archive/gaussian-legacy](https://github.com/ARDev1161/mapannotator/tree/archive/gaussian-legacy).
+> Historical material about the earlier implementation, not a description of the production Clearance algorithm. The legacy Gaussian implementation is preserved in the [archive/gaussian-legacy branch](https://github.com/ARDev1161/mapannotator/tree/archive/gaussian-legacy).
 
-## Цели и контекст
+## Goals and context
 
-| Характеристика | Map Annotator | Sharif et al., 2023 |
+| Feature | Map Annotator (legacy implementation) | Sharif et al., 2023 |
 | --- | --- | --- |
-| Основная цель | Семантическая сегментация карты, построение графа зон, генерация PDDL и ROS 2 публикация | Быстрая и робастная геометрическая сегментация карт для уборочных роботов и бенчмарков |
-| Формат входа | PGM + `map.yaml` или ROS 2 `OccupancyGrid` | Occupancy grid из SLAM (PGM/PNG) |
-| Выход | Структурированный zone graph, классы зон (`config/rules.yaml`), PDDL, визуализация | Сегментация как размеченная карта + граф смежности после эвристических слияний |
-| Целевая интеграция | Планировщики, навигация, ROS 2 стеки | Встроенные алгоритмы Neato, исследовательские сравнения |
+| Primary goal | Semantic map segmentation, zone graph construction, PDDL generation, and ROS 2 publication | Fast and robust geometric map segmentation for cleaning robots and benchmarks |
+| Input | PGM + `map.yaml` or ROS 2 `OccupancyGrid` | SLAM occupancy grid (PGM/PNG) |
+| Output | Structured zone graph, zone classes (`config/rules.yaml`), PDDL, and visualization | Labeled segmentation map and adjacency graph after heuristic merging |
+| Intended integration | Planners, navigation, ROS 2 stacks | Embedded Neato algorithms and research comparisons |
 
-## Архитектура пайплайна
+## Pipeline architecture
 
-### Map Annotator
+### Map Annotator (legacy Gaussian)
 
-1. **Предобработка** (`preparing/mappreprocessing.hpp`, `utils.hpp`).
-   - Выравнивание (`MapPreprocessing::mapAlign`), денойзинг (`generateDenoisedAlone`), морфологические операции (`erodeBinary`/`dilateBinary`).
-   - Использование `map.yaml` для установки `MapInfo` и метрик переводов между пикселями и миром (`utils.hpp`).
-2. **Сегментация** (`map_processing.cpp`).
-   - `segmentByGaussianThreshold` выполняет итеративную гауссову фильтрацию и пороговую сегментацию по свободным пикселям, но **сохраняет исходные центроиды** из `LabelMapping` и довороточивает зоны через `attachPixelsToNearestZone`, `mergeLonelyFreeAreas`, `keepCentroidComponent`.
-   - `labelsOut` задаётся в двух местах по двум веткам алгоритма: если включён `useDownsampleSeeds`, то центроиды и маски берутся из даун-семпл семян и сразу собираются `buildLabelsFromZones` (legacy не используется); если семян нет или выключены, запускается legacy-цикл (Gaussian+threshold+extractIsolatedZones), и только по его завершении финальные маски снова конвертируются в `buildLabelsFromZones`.
-   - Работает с бинаризованной свободной областью, акцент на сохранении контуров препятствий через `wallMask`.
-3. **Граф зон** (`mapgraph/`).
-   - `buildGraph` вычисляет смежность по пиксельным маскам, переводит центры в мировые координаты (`pixelToWorld`), создаёт `ZoneGraph`, запускает `ZoneClassifier` на основе `config/rules.yaml` и сохраняет DOT/PNG.
-4. **Семантический вывод**.
-   - `PDDLGenerator` формирует доменно-независимые блоки `:objects`, `:init`, `:goal`.
-   - ROS 2 нода (`ros2_node.cpp`) слушает `/map`, публикует PDDL и визуализацию.
-5. **Конфигурация**.
-   - YAML-параметры для правил классификатора, ROS 2 параметры для порогов сегментации, имён топиков и т.д.
+1. **Preprocessing** (`preparing/mappreprocessing.hpp`, `utils.hpp`).
+   - Alignment (`MapPreprocessing::mapAlign`), denoising (`generateDenoisedAlone`), and morphological operations (`erodeBinary`/`dilateBinary`).
+   - Use `map.yaml` to populate `MapInfo` and establish pixel-to-world coordinate conversions (`utils.hpp`).
+2. **Segmentation** (`map_processing.cpp`).
+   - `segmentByGaussianThreshold` iteratively applies Gaussian filtering and threshold segmentation to free pixels, while **preserving the original centroids** from `LabelMapping` and refining zones with `attachPixelsToNearestZone`, `mergeLonelyFreeAreas`, and `keepCentroidComponent`.
+   - `labelsOut` is produced in two places, depending on the algorithm branch. When `useDownsampleSeeds` is enabled, centroids and masks are derived from the downsampled seeds and passed directly to `buildLabelsFromZones` (the legacy loop is not used). If seeds are absent or disabled, the legacy loop (Gaussian + threshold + `extractIsolatedZones`) runs first, and the final masks are then converted using `buildLabelsFromZones`.
+   - The algorithm processes binarized free space, emphasizing obstacle contour preservation through `wallMask`.
+3. **Zone graph** (`mapgraph/`).
+   - `buildGraph` computes adjacency from pixel masks, converts centroids to world coordinates (`pixelToWorld`), creates a `ZoneGraph`, runs `ZoneClassifier` using `config/rules.yaml`, and saves DOT/PNG artifacts.
+4. **Semantic output**.
+   - `PDDLGenerator` creates domain-independent `:objects`, `:init`, and `:goal` blocks.
+   - The ROS 2 node (`ros2_node.cpp`) subscribes to `/map` and publishes PDDL and visualization.
+5. **Configuration**.
+   - YAML parameters for classification rules and ROS 2 parameters for segmentation thresholds, topic names, and other settings.
 
 ### Sharif et al. (Down-sampling based 2D FPS)
 
-1. **Предобработка** (раздел III-A).
-   - Бинаризация, удаление мелких компонент, выравнивание карт через Hough линии, Meijering ridge фильтр.
-2. **Формирование семян через даун-семплинг** (III-B).
-   - Итеративный гауссов фильтр с увеличением σ ≥ 1, threshold=0.95, фиксация «seed map» на каждой итерации.
-   - Анализ birth/death событий семян по мере деления областей; хранение только листьев графа семян.
-3. **Over-segmentation** (III-C).
-   - Суперпозиция листовых семян служит маркерами для Watershed по карте рёбер (Meijering), что обеспечивает сохранение границ.
-4. **Слияние** (III-D).
-   - Построение графа смежности, три эвристики: удаление маленьких листов, слияние с соседом по максимальной границе, объединение по длинным границам (>3 м).
-5. **Оценка** (IV-A).
-   - Комплекс метрик (Recall/Precision из [4], Completeness/Homogeneity, AMI/NMI, IoU, Under-painting). Нет семантики поверх сегментации.
+1. **Preprocessing** (Section III-A).
+   - Binarization, removal of small components, map alignment using Hough lines, and the Meijering ridge filter.
+2. **Seed generation via down-sampling** (Section III-B).
+   - Iterative Gaussian filtering with increasing σ ≥ 1 and a threshold of 0.95, saving a seed map at every iteration.
+   - Track seed birth/death events as regions split, retaining only leaves of the seed graph.
+3. **Over-segmentation** (Section III-C).
+   - Superimposed leaf seeds serve as markers for watershed segmentation on a Meijering ridge map, preserving boundaries.
+4. **Merging** (Section III-D).
+   - Build the adjacency graph and apply three heuristics: remove small leaves, merge with the neighbor sharing the longest boundary, and combine regions along long boundaries (>3 m).
+5. **Evaluation** (Section IV-A).
+   - A suite of metrics (recall/precision from [4], completeness/homogeneity, AMI/NMI, IoU, and under-painting). No semantic layer is added to the segmentation.
 
-## Сходства
+## Similarities
 
-- **Опора на классические CV-пайплайны**. Обе системы используют гауссов фильтр, бинаризацию, морфологию и приёмы упрощения карты без обучения.
-- **Выравнивание карты**. В обоих подходах есть модуль детектирования доминирующих направлений (Hough) и приведение карты к ортогональному виду.
-- **Многопроходный процесс**. MAPAnnotator сегментирует в цикле по σ и затем дорабатывает зоны; статья — через последовательные seed maps и пост-обработку.
-- **Графовое представление сегментов**. Оба строят граф смежности для усиления/TSP и последующих шагов (в статье для слияний, у нас — для классификации и PDDL).
+- **Classical computer-vision pipelines.** Both systems use Gaussian filtering, binarization, morphology, and map simplification without learning.
+- **Map alignment.** Both approaches include dominant-direction detection (Hough transform) and orthogonal map alignment.
+- **Multi-pass processing.** The legacy Map Annotator segments iteratively over σ and refines the zones afterward; the paper uses a sequence of seed maps followed by post-processing.
+- **Graph representation of segments.** Both systems construct adjacency graphs for subsequent processing (merging in the paper, classification and PDDL in Map Annotator).
 
-## Ключевые различия и оценка
+## Key differences and assessment
 
-| Аспект | Map Annotator | Sharif et al. | Комментарий |
+| Aspect | Map Annotator (legacy) | Sharif et al. | Assessment |
 | --- | --- | --- | --- |
-| **Алгоритм сегментации** | Итеративные пороги свободного пространства + «прилипание» пикселей к ближайшей зоне; нет Watershed | Watershed по суперпозиции листовых семян; сильный контроль над topological birth/death | Sharif уделяет больше внимания корректному seed tracking, у нас упор на сохранение центроидов и корректную постобработку масок |
-| **Работа с препятствиями** | Явно строится `wallMask`, препятствия исключаются после расширения стен | Обработка препятствий через бинаризацию и удаление мелких компонент, далее все в одном канале | Маска стен позволяет Map Annotator рисовать граф поверх «проходов» и отделять PDDL, но требует аккуратного выбора параметров диляции |
-| **Семантика** | `ZoneClassifier` (иерархия типов, признаки площади/ширины/соседей) + PDDLGenerator, ROS 2 интеграция | Только геометрическая сегментация + базовые графовые статистики; метрики качества, но без классов | Map Annotator нацелен на автономное планирование, Sharif — на базовое деление карты |
-| **Конфигурация и расширяемость** | YAML/ROS параметры, модульная архитектура (segmentation, graph, pddl), возможность запускать как CLI или ROS 2 | Monolithic Python/CV пайплайн, параметры зашиты в код/скрипт; нет ROS или планировщиков | Наш проект легче интегрировать в стек робота, но сложнее в настройке |
-| **Оценка и валидация** | Нет встроенного набора метрик; визуальная отладка и вывод PDDL/DOT | Подробное сравнение на бенчмарке [4], анализ 11 метрик | Статья сильнее в формальной оценке, Map Annotator требует собственных тестов |
-| **Производительность** | Разнородный C++ код; heavy OpenCV, но оптимизирован; ROS 2 real-time | Фокус на быстроте за счёт фильтра + Watershed; среднее время ~10 с на CPU | Наш pipeline более сложный (классификация, граф), возможно тяжелее, зато даёт больше артефактов для планирования |
-| **Выходы** | `graph.dot`, `graph_preview.png`, PDDL, ROS topics | Размеченные карты и статистика качества | Дополнительные форматы Map Annotator упрощают интеграцию с планировщиками |
+| **Segmentation algorithm** | Iterative free-space thresholds followed by attachment of pixels to the nearest zone; no watershed | Watershed on superimposed leaf seeds with explicit topological birth/death tracking | Sharif et al. emphasize correct seed tracking, while Map Annotator emphasizes centroid preservation and mask refinement |
+| **Obstacle handling** | An explicit `wallMask` excludes obstacles after wall extension | Obstacles handled through binarization and small-component removal, then processed together in one channel | The wall mask lets Map Annotator draw the graph across passages and provide PDDL information separately, but requires careful selection of dilation parameters |
+| **Semantics** | `ZoneClassifier` (type hierarchy, area/width/neighborhood features), `PDDLGenerator`, and ROS 2 integration | Geometric segmentation plus basic graph statistics and quality metrics, without semantic classes | Map Annotator targets autonomous planning; Sharif et al. focus on basic map partitioning |
+| **Configuration and extensibility** | YAML/ROS parameters, modular architecture (segmentation, graph, PDDL), and CLI or ROS 2 operation | Monolithic Python/CV pipeline with parameters embedded in scripts or code; no ROS or planner integration | Map Annotator is easier to integrate into a robot stack but is more complex to configure |
+| **Evaluation and validation** | The historical implementation has no integrated quality metrics; visual debugging and PDDL/DOT output | Detailed benchmark comparison using [4] and analysis of 11 metrics | The paper is stronger in formal evaluation; Map Annotator requires its own tests |
+| **Performance** | Mixed C++ pipeline with substantial but optimized OpenCV processing and online ROS 2 operation | Focus on speed through filtering and watershed; reported mean CPU time of approximately 10 s | The legacy Map Annotator pipeline includes more processing (classification and graph construction) and may cost more, but produces additional planning artifacts |
+| **Outputs** | `graph.dot`, `graph_preview.png`, PDDL, ROS topics | Labeled maps and quality statistics | Map Annotator's additional formats simplify planner integration |
 
-## Преимущества Map Annotator относительно подхода Sharif et al.
+## Advantages of the legacy Map Annotator approach relative to Sharif et al.
 
-1. **Семантика и планирование** — наличие `config/rules.yaml`, `ZoneClassifier` и `PDDLGenerator` позволяет напрямую связать карту с задачами планирования (например, целевые комнаты, стартовые зоны), чего нет в статье.
-2. **ROS 2 совместимость** — `ros2_node.cpp` делает пайплайн потоковым компонентом в роботе; статья рассчитана на офлайн обработку.
-3. **Обработка стен** — явная маска препятствий + визуализация делают результат понятным оператору и алгоритмам планирования маршрутов.
-4. **Устойчивость центроидов** — функции `keepCentroidComponent`, `attachPixelsToNearestZone`, `mergeLonelyFreeAreas` уменьшают риск «дрейфа» сегментов при сложных геометриях.
-5. **Прозрачность конфигурации** — параметры (erosion kernel, sigma step, thresholds) задаются через YAML/ROS, что удобнее для эксплуатации.
+1. **Semantics and planning** — `config/rules.yaml`, `ZoneClassifier`, and `PDDLGenerator` make it possible to link the map directly to planning tasks, such as goal rooms and start zones, which the paper does not address.
+2. **ROS 2 compatibility** — `ros2_node.cpp` allows the pipeline to operate as a streaming component in a robot, whereas the paper targets offline processing.
+3. **Wall handling** — an explicit obstacle mask and visualization make the output interpretable by operators and route-planning algorithms.
+4. **Centroid stability** — `keepCentroidComponent`, `attachPixelsToNearestZone`, and `mergeLonelyFreeAreas` reduce the risk of segment drift in complex geometries.
+5. **Transparent configuration** — parameters such as the erosion kernel, sigma step, and thresholds are configurable through YAML/ROS, making operation easier.
 
-## Преимущества подхода Sharif et al.
+## Advantages of the Sharif et al. approach
 
-1. **Строгий контроль birth/death семян** — отслеживание жизненного цикла каждого seed и использование только «листов» снижает риск пере-сегментации.
-2. **Watershed по ridges** — использование Meijering фильтра для формирования границ даёт более четкое соответствие коридорам и стенам на шумных картах.
-3. **Лаконичные слияния** — три простых эвристики (площадь/граница) дают воспроизводимый результат без сложных процедур прилипания.
-4. **Подробная метрика качества** — таблицы с Recall/Precision/AMI/NMI и обсуждение under-painting помогают объективно сравнивать алгоритмы.
-5. **Публичные бенчмарки** — авторы тестируют на наборах Bormann et al. и реальных карт Neato, что упрощает сопоставление результатов.
+1. **Explicit seed birth/death tracking** — tracking each seed's lifecycle and retaining only leaves reduces over-segmentation risk.
+2. **Watershed on ridges** — the Meijering filter used for boundary detection improves correspondence to corridors and walls in noisy maps.
+3. **Concise merging** — three simple area and boundary heuristics provide reproducible results without complex pixel-attachment procedures.
+4. **Detailed quality metrics** — tables containing recall, precision, AMI, and NMI, along with discussion of under-painting, help compare algorithms objectively.
+5. **Public benchmarks** — the authors evaluate their method on Bormann et al.'s datasets and real Neato maps, making results easier to compare.
 
-## Слабые места
+## Weaknesses
 
-- **Map Annotator**: нет встроенных оценок качества, сложная конфигурация, зависимости от `map.yaml` и ручных правил могут ограничивать переносимость; сегментация без Watershed хуже контролирует геометрию узких коридоров.
-- **Sharif et al.**: отсутствие семантики, ROS и планировочных выходов; чувствительность к параметрам σ и порогу 0.95; эвристические метрики площади могут ошибаться на открытых пространствах; код ориентирован на офлайн batch.
+- **Legacy Map Annotator:** no integrated quality assessment, relatively complex configuration, and dependence on `map.yaml` and manually defined rules can limit portability. Segmentation without watershed provides less direct control over narrow-corridor geometry.
+- **Sharif et al.:** no semantic, ROS, or planning outputs; sensitivity to σ and the 0.95 threshold; area-based heuristics can misclassify open spaces; the code targets offline batch processing.
 
-## Выводы и рекомендации
+## Conclusions and historical recommendations
 
-- Если задача — **семантическая аннотация** для планирования, Map Annotator существенно расширяет идеи статьи: добавляет классификатор, граф зон, PDDL и онлайн-режим.
-- Если требуется **офлайн сегментация с воспроизводимой метрикой**, метод Sharif et al. полезен как baseline и может использоваться для калибровки параметров Map Annotator (например, σ sweep, контроль birth/death семян, выбор метрик V-score/AMI).
-- Перспективное направление: адаптировать идею суперпозиции листовых семян и Watershed-графа из статьи в модуль `segmentByGaussianThreshold`, чтобы снизить пере-сегментацию длинных коридоров, и добавить измерение completeness/homogeneity для автоматической валидации в Map Annotator.
+- For **semantic annotation** for planning, the legacy Map Annotator approach extended the ideas in the paper by adding classification, a zone graph, PDDL, and online operation.
+- For **offline segmentation with reproducible metrics**, the method of Sharif et al. is a useful baseline and can be used to calibrate Map Annotator parameters (for example, a σ sweep, seed birth/death tracking, and metrics such as V-score and AMI).
+- The earlier suggested direction was to adapt the paper's superimposed leaf seeds and watershed graph in `segmentByGaussianThreshold` to reduce over-segmentation of long corridors, and to add completeness/homogeneity measures for automated validation. This is a historical recommendation, not a description of the current production Clearance pipeline.

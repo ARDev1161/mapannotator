@@ -78,7 +78,7 @@ rules:
   - name: PassageGeneric
     priority: 80
     type: "Passage"
-    expr:  "AR >= 2"           # любой вытянутый, но не подходящий выше
+    expr:  "AR >= 2"           # any elongated zone not covered by the earlier rules
 
   #──── Room ───────────────────────────────────────────────────────────
   - name: LivingSpaceRule
@@ -142,4 +142,4 @@ rules:
   - name: UnknownRule
     priority: 1
     type: "Unknown"
-    expr: "true"      # всегда последний, всегда истинный
+    expr: "true"      # always last and always true
