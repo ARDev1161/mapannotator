@@ -12,12 +12,137 @@ that consumes `nav_msgs/OccupancyGrid` messages.
 - A zone adjacency graph in world coordinates, with rule-based semantic
   classification (`config/rules.yaml`).
 - PDDL problem generation and color previews with graph overlays.
-- A ROS 2 node that publishes results to `/pddl/map` and
-  `/mapannotator/segmentation`.
+- A ROS 2 node that publishes PDDL, structured zone JSON, and optional
+  segmentation previews.
+
+## Usage
+
+### Standalone CLI (without ROS 2)
+
+On Ubuntu/Debian, install the build dependencies and compile the CLI:
+
+```bash
+sudo apt-get install build-essential cmake libopencv-dev libyaml-cpp-dev
+git clone https://github.com/ARDev1161/mapannotator.git
+cd mapannotator
+cmake -S . -B build -DMAPANNOTATOR_BUILD_ROS2=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+MAPANNOTATOR_HEADLESS=1 ./build/mapannotator /path/to/map.pgm
+```
+
+Place the corresponding `map.yaml` next to the PGM. To pass additional
+MapAnnotator parameters, provide a second, optional YAML file:
+
+```bash
+MAPANNOTATOR_HEADLESS=1 ./build/mapannotator /path/to/map.pgm /path/to/config.yaml
+```
+
+The CLI prints the generated PDDL problem and diagnostic information. A color
+preview is enabled by default; set `diagnostics.overlay: false` to disable it.
+Set `diagnostics.graph_files: true` to additionally generate graph files.
+
+### Add MapAnnotator to a ROS 2 project
+
+Build the package in the same colcon workspace as your robot's ROS 2 stack.
+For a reproducible installation of the first release:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+mkdir -p ~/robot_ws/src
+cd ~/robot_ws/src
+git clone --branch v0.1.0 https://github.com/ARDev1161/mapannotator.git
+cd ..
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --packages-select mapannotator --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+source install/setup.bash
+```
+
+MapAnnotator subscribes to the occupancy grid produced by SLAM Toolbox,
+Nav2 map_server, or any compatible publisher. It processes the first map
+immediately and subsequently processes the newest map no more than once every
+10 seconds by default. Set `min_period_s:=0.0` to process every message.
+
+```bash
+export MAPANNOTATOR_HEADLESS=1
+export MAPANNOTATOR_RULES_PATH="$(ros2 pkg prefix mapannotator)/share/mapannotator/config/rules.yaml"
+ros2 run mapannotator mapannotator_ros2 --ros-args \
+  -p map_topic:=/map \
+  -p min_period_s:=10.0 \
+  -p graph.min_passage_width_m:=0.4
+```
+
+The last parameter is an example for a circular robot 40 cm in diameter.
+The default is 0.0 m (all observed openings are represented). It filters graph
+edges by measured passage width; Nav2 remains responsible for validating
+actual paths and robot footprints.
+
+In your bringup package, add `<exec_depend>mapannotator</exec_depend>` to
+`package.xml`. Include this node in a Python launch file (adjust the topic
+names and width to your robot):
+
+```python
+from launch import LaunchDescription
+from launch_ros.actions import Node
+
+def generate_launch_description():
+    return LaunchDescription([
+        Node(
+            package='mapannotator',
+            executable='mapannotator_ros2',
+            name='map_annotator_node',
+            output='screen',
+            additional_env={'MAPANNOTATOR_HEADLESS': '1'},
+            parameters=[{
+                'map_topic': '/map',
+                'pddl_topic': '/pddl/map',
+                'rc_agent_topic': '/mapannotator/rc_agent_zones',
+                'segmentation_topic': '/mapannotator/segmentation',
+                'min_period_s': 10.0,
+                'graph.min_passage_width_m': 0.4,
+                'diagnostics.overlay': False,
+            }],
+        ),
+    ])
+```
+
+If your launch environment does not locate the installed rules automatically,
+set `MAPANNOTATOR_RULES_PATH` as shown above or to your project's custom rules
+file.
+
+### ROS 2 topics
+
+| Direction | Default topic | Message type | Contents |
+|---|---|---|---|
+| Input | `/map` | `nav_msgs/msg/OccupancyGrid` | 2D map, resolution, origin and occupancy values. |
+| Output | `/pddl/map` | `std_msgs/msg/String` | Generated PDDL problem; connect to the planning stack through its problem adapter. |
+| Output | `/mapannotator/rc_agent_zones` | `std_msgs/msg/String` | JSON object with a `zones` array containing IDs, types, centroids, metric contours and observed passages. Can be consumed directly by a UI or semantic-map component. |
+| Output (optional) | `/mapannotator/segmentation` | `sensor_msgs/msg/Image` | RGB8 annotated map; enable with `diagnostics.overlay:=true`. Disabled by default. |
+| Input (optional) | `/mapannotator/rc_agent_zones/rename` | `std_msgs/msg/String` | Rename a persistent zone while tracking is enabled; payload is three newline-separated fields: numeric ID, existing name, new name. |
+
+The map subscription and both text outputs use reliable, transient-local QoS
+with depth 1. The preview image uses depth 1 with ordinary volatile QoS.
+The rename subscription uses depth 10. The rename path follows the configured
+`rc_agent_topic`; renames require a writable tracking snapshot.
+All four primary topic names can be overridden through the corresponding
+parameters. The PDDL consumer must provide the matching domain and real
+start/goal zone names as appropriate; MapAnnotator does not launch or execute
+a PlanSys2 plan itself.
+
+To inspect the outputs and optionally enable the preview:
+
+```bash
+ros2 topic echo /pddl/map --qos-durability transient_local --once
+ros2 topic echo /mapannotator/rc_agent_zones --qos-durability transient_local --once
+# Restart the node with -p diagnostics.overlay:=true to publish the RGB8 image.
+```
+
+See [Configuration](#configuration) for segmentation tuning and
+[Stable zone IDs](#stable-zone-ids-experimental-mode) for persistence and
+manual naming/classification.
 
 ## Architecture
 
-![Pipeline architecture](docs/architecture.png)
+![Pipeline architecture](./docs/architecture.png)
 
 1. **Map input:** a PGM file with `map.yaml`, or a ROS 2 message.
 2. **Preprocessing** (`preparing/`, `utils.hpp`): wall alignment, denoising,
@@ -50,7 +175,7 @@ rather than held in mutable file-scope state.
 
 ## Semantic processing sequence
 
-![Semantic processing steps](docs/semantic_actions.png)
+![Semantic processing steps](./docs/semantic_actions.png)
 
 1. Read the map and metadata (`map.yaml` → `MapInfo`).
 2. Align the map and detect dominant walls (`MapPreprocessing::mapAlign`).
@@ -135,16 +260,6 @@ If CMake cannot find OpenCV or yaml-cpp, make sure the development packages are
 installed and that the libraries are discoverable via `CMAKE_PREFIX_PATH` or the
 `OpenCV_DIR`/`YAML_CPP_DIR` variables.
 
-## Usage
-
-```
-./mapannotator <map.pgm> [config.yaml]
-```
-
-The program expects a grayscale PGM map and an optional YAML configuration.
-It outputs diagnostic information, generates a PDDL problem description,
-and creates visual previews of the computed zones.
-
 ## Configuration
 
 - `map.yaml` — the standard SLAM/`map_server` metadata file, which provides
@@ -167,7 +282,8 @@ and creates visual previews of the computed zones.
   This file determines the semantic information used in PDDL and visualization.
 - `ros2_node.cpp` exposes parameters that can be set using
   `ros2 run ... --ros-args -p <name>:=<value>`:
-  - `map_topic`, `pddl_topic`, `segmentation_topic`;
+  - `map_topic`, `pddl_topic`, `rc_agent_topic`, `segmentation_topic`,
+    `min_period_s`;
   - `diagnostics.overlay` (disabled by default in ROS 2), `diagnostics.graph_files`;
   - `denoise.rank_binary_threshold`, `denoise.comp_out_min_area_m2`,
     `denoise.comp_in_min_area_m2`;
@@ -247,21 +363,7 @@ script uses `default.yml`. Specify a custom configuration with
 This project is distributed under the terms of the MIT license. See
 [LICENSE](LICENSE) for details.
 
-## ROS 2 Integration
-
-When ROS 2 and the required message packages are available, the project can be
-built with an additional node that consumes a `nav_msgs/OccupancyGrid` and
-publishes the generated PDDL.
-
-The node subscribes to `/map` by default and publishes to `/pddl/map`. Example
-build and run steps:
-
-```bash
-mkdir build && cd build
-cmake ..
-make mapannotator_ros2
-ros2 run mapannotator mapannotator_ros2
-```
+## Map behavior and compatibility
 
 ### Unknown areas in the visualization
 

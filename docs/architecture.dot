@@ -1,58 +1,28 @@
 digraph Architecture {
-    rankdir=LR;
-    node [shape=rectangle, style=filled, fillcolor="#f0f4ff", color="#4c6ef5", fontname="Helvetica"];
+  graph [rankdir=TB, bgcolor="transparent", pad=0.25, nodesep=0.35, ranksep=0.48, fontname="DejaVu Sans", splines=ortho];
+  node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=13, margin="0.22,0.16", color="#8092a8", fillcolor="#edf2f7", fontcolor="#152a40", penwidth=1.2];
+  edge [color="#76879a", arrowsize=0.7, penwidth=1.15];
 
-    subgraph cluster_inputs {
-        label="Map input";
-        style=filled;
-        color="#d0d7ff";
-        pgm [label="PGM map\n(main.cpp)"];
-        ros [label="ROS 2 OccupancyGrid\n(ros2_node.cpp)"];
-    }
-
-    subgraph cluster_pre {
-        label="Preprocessing";
-        style=filled;
-        color="#d3f9d8";
-        align [label="MapPreprocessing::mapAlign\n(alignment)"];
-        denoise [label="MapPreprocessing::generateDenoisedAlone\n(denoise & crop)"];
-
-    }
-
-    subgraph cluster_seg {
-        label="Segmentation";
-        style=filled;
-        color="#ffe3e3";
-        dist [label="Euclidean distance transform + local maxima"];
-        core [label="Normalized clearance cores"];
-        grow [label="Bottleneck-priority first growth"];
-        post [label="Merge small / local secondary split\nZone masks + centroids"];
-    }
-
-    subgraph cluster_graph {
-        label="Semantic zone graph";
-        style=filled;
-        color="#fff3bf";
-        graphbuild [label="buildGraph\n(zonegraph + adjacency)"];
-        classify [label="ZoneClassifier\n(config/rules.yaml)"];
-    }
-
-    subgraph cluster_outputs {
-        label="Outputs";
-        style=filled;
-        color="#dee2e6";
-        pddl [label="PDDLGenerator\n(problem description)"];
-        viz [label="Visualization\n(colorize + drawZoneGraph)"];
-        rosout [label="ROS 2 topics\n/pddl/map, /mapannotator/segmentation"];
-    }
-
-    pgm -> align;
-    ros -> align;
-    align -> denoise -> dist -> core -> grow -> post;
-    post -> graphbuild -> classify;
-    classify -> pddl;
-    classify -> viz;
-    pddl -> rosout;
-    viz -> rosout;
-    graphbuild -> viz [style=dashed];
+  pgm [label="CLI\nPGM + map.yaml", fillcolor="#dbeafe", color="#4b83bd"];
+  ros [label="ROS 2\nOccupancyGrid", fillcolor="#dbeafe", color="#4b83bd"];
+  {rank=same; pgm; ros;}
+  pipeline [label="Shared map pipeline\nAlignment · denoising · structural-wall preservation · crop", fillcolor="#e0f2e9", color="#499b76"];
+  dist [label="Exact distance field\nAdaptive compressed tiles and integer EDT", fillcolor="#fef3c7", color="#b97d23"];
+  cores [label="Normalized-clearance seeds\nStreamed component runs", fillcolor="#fef3c7", color="#b97d23"];
+  dense [label="Ordinary maps\nMonotone radix frontier", fillcolor="#fef3c7", color="#b97d23"];
+  hybrid [label="Large hybrid maps\nIndexed or grouped frontier", fillcolor="#fef3c7", color="#b97d23"];
+  {rank=same; dense; hybrid;}
+  rle [label="Room segmentation\nMerge small zones · split large zones · RLE masks", fillcolor="#fef3c7", color="#b97d23"];
+  track [label="Persistent zone identities (optional)\nTracking snapshot + centroids", fillcolor="#ede9fe", color="#8267bf"];
+  metric [label="Metric graph\nArea · perimeter · contours · observed openings", fillcolor="#ede9fe", color="#8267bf"];
+  types [label="Structural classification\nGeometry + portal context + rules.yaml", fillcolor="#ede9fe", color="#8267bf"];
+  pddl [label="PDDL problem\n/pddl/map", fillcolor="#dbeafe", color="#4b83bd"];
+  json [label="Zone graph and metadata\nROS 2 / rc_agent integration", fillcolor="#dbeafe", color="#4b83bd"];
+  preview [label="Optional diagnostics\nSegmentation image + graph", fillcolor="#dbeafe", color="#4b83bd"];
+  {rank=same; pddl; json; preview;}
+  pgm -> pipeline; ros -> pipeline;
+  pipeline -> dist -> cores;
+  cores -> dense; cores -> hybrid; dense -> rle; hybrid -> rle;
+  rle -> track -> metric -> types;
+  types -> pddl; types -> json; types -> preview;
 }

@@ -1,18 +1,22 @@
 digraph SemanticActions {
-    rankdir=LR;
-    node [shape=box, style="rounded,filled", fillcolor="#f8f9fa", color="#5f3dc4", fontname="Helvetica"];
-
-    step1 [label="1. Read map\nPGM + map.yaml"];
-    step2 [label="2. Normalize orientation\nwall alignment"];
-    step3 [label="3. Clean map\nrank filter + crop"];
-    step4 [label="4. Distance map\nto obstacles"];
-    step5 [label="5. Cores and zone growth\nby path clearance"];
-    step6 [label="6. Merge small zones\nsplit large zones locally"];
-    step7 [label="7. Build graph\nadjacency + metric attributes"];
-    step8 [label="8. Semantic classification\nrule-based ZoneClassifier"];
-    step9 [label="9. Planning artifacts\nPDDL + previews"];
-
-    step1 -> step2 -> step3 -> step4;
-    step4 -> step5 -> step6;
-    step6 -> step7 -> step8 -> step9;
+  graph [rankdir=TB, bgcolor="transparent", pad=0.18, nodesep=0.24, ranksep=0.52, fontname="DejaVu Sans"];
+  node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=12, margin="0.15,0.14", width=2.45, color="#71839b", fillcolor="#edf2f7", fontcolor="#152a40", penwidth=1.2];
+  edge [color="#71839b", arrowsize=0.72, penwidth=1.3];
+  a [label="1. Map input\nPGM / OccupancyGrid", fillcolor="#dbeafe"];
+  b [label="2. Preprocessing\nAlign, denoise, crop", fillcolor="#e0f2e9"];
+  c [label="3. Distance field\nExact compressed clearance", fillcolor="#fef3c7"];
+  d [label="4. Room cores\nNormalized clearance", fillcolor="#fef3c7"];
+  e [label="5. Zone growth\nPath-clearance priority", fillcolor="#fef3c7"];
+  f [label="6. Refine zones\nMerge, split, RLE", fillcolor="#fef3c7"];
+  g [label="7. Metric zone graph\nIDs, contours, openings", fillcolor="#ede9fe"];
+  h [label="8. Classification\nGeometry and portal context", fillcolor="#ede9fe"];
+  i [label="9. Export\nPDDL / ROS 2 / previews", fillcolor="#dbeafe"];
+  {rank=same; a; b; c;}
+  {rank=same; f; e; d;}
+  {rank=same; g; h; i;}
+  a -> b -> c;
+  c -> d; f -> e -> d [dir=back];
+  f -> g; g -> h -> i;
+  a -> f [style=invis,weight=50]; b -> e [style=invis,weight=50];
+  e -> h [style=invis,weight=50]; d -> i [style=invis,weight=50];
 }
