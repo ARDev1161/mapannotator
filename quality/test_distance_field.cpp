@@ -1,0 +1,42 @@
+#include "../segmentation/compact_distance.hpp"
+#include <opencv2/imgproc.hpp>
+#include <random>
+#include <stdexcept>
+#include <iostream>
+
+void equal(const cv::Mat& a,const cv::Mat& b,const char* what) {
+    if(a.size()!=b.size()||a.type()!=b.type()||cv::norm(a,b,cv::NORM_INF)!=0)
+        throw std::runtime_error(what);
+}
+static cv::Mat1b referenceCore(const cv::Mat1f& d,const cv::Mat1b& area,int steps,double ratio) {
+    const cv::Mat kernel=cv::getStructuringElement(cv::MORPH_ELLIPSE,{5,5});
+    cv::Mat1b wall=area==0;cv::Mat1f w=d.clone(),next;w.setTo(0,wall);
+    for(int i=0;i<steps;++i){cv::dilate(w,next,kernel);next.setTo(0,wall);std::swap(w,next);}
+    cv::Mat1b core(d.size(),uchar(0));
+    for(int y=0;y<d.rows;++y) for(int x=0;x<d.cols;++x)
+        if(area(y,x)&&d(y,x)>2.f&&w(y,x)>0.f&&d(y,x)>ratio*w(y,x))core(y,x)=255;
+    return core;
+}
+int main() {
+    cv::setNumThreads(1);
+    std::mt19937 rng(39810);
+    for(int t=0;t<300;++t) {
+        const int w=t<280?1+rng()%330:500+rng()%250,h=t<280?1+rng()%330:500+rng()%250;
+        cv::Mat1b padded(h+2,w+2);auto a=padded(cv::Rect(1,1,w,h));
+        if(t%9==0){a.setTo(1);if(t%18==0)a(0,0)=0;}
+        else if(t%11==0)a.setTo(0);
+        else for(auto& v:a)v=(rng()%100<95)?255:0;
+        cv::Mat1f baseline;cv::distanceTransform(a,baseline,cv::DIST_L2,cv::DIST_MASK_PRECISE);
+        auto d=compact_distance::Field::build(a,128,0);
+        equal(d.materialize({0,0,w,h}),baseline,"full distance field differs");
+        for(int k=0;k<10;++k){int x=rng()%w,y=rng()%h;if(d(y,x)!=baseline(y,x))throw std::runtime_error("random access differs");}
+        int ox=rng()%w,oy=rng()%h;cv::Rect roi(ox,oy,1+rng()%(w-ox),1+rng()%(h-oy));
+        equal(d.materialize(roi),baseline(roi),"strided crop differs");
+        auto area=a(roi).clone();if(t%2)area.setTo(0,cv::Mat1b(area.size(),uchar(0))); // leave data unchanged
+        if(t%4==0 && area.cols>3)area.col(area.cols/2).setTo(0);
+        int steps=1+rng()%12;
+        auto core=compact_distance::coreMask(d,roi,area,steps,.6,64);
+        equal(core,referenceCore(baseline(roi),area,steps,.6),"tile core differs");
+    }
+    std::cout<<"300 random/large exact EDT/crop/core comparisons\n";
+}

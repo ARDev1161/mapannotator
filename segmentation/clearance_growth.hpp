@@ -12,8 +12,9 @@ namespace clearance_growth {
 // At equal bottleneck, the shorter path since the last decrease wins. This
 // prevents a front from gaining priority again just beyond a narrow saddle.
 // No new seeds, masks or post-processing: only the existing frontier queue.
+template<class Distance>
 inline void growByPathClearance(cv::Mat1i &labels, const cv::Mat1b &area,
-                                const cv::Mat1f &dist) {
+                                const Distance &dist) {
     const int rows = labels.rows, cols = labels.cols;
     CV_Assert(area.size() == labels.size() && dist.size() == labels.size());
     CV_Assert(labels.total() <= static_cast<size_t>(std::numeric_limits<int>::max()));

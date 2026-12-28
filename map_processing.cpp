@@ -17,6 +17,7 @@
 #include "segmentation/endpoints.h"
 #include "segmentation/clearance_growth.hpp"
 #include "segmentation/component_roi.hpp"
+#include "segmentation/compact_distance.hpp"
 #include "segmentation/zone_adjacency.hpp"
 #include "segmentation/zoneclassifier.h"
 #include "utils.hpp"
@@ -389,35 +390,14 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   const int rows = srcBinary.rows, cols = srcBinary.cols;
 
   const cv::Mat1b &freeMask = srcBinary; // All consumers test for nonzero.
-  cv::Mat1f dist;
-  cv::distanceTransform(freeMask, dist, cv::DIST_L2, cv::DIST_MASK_PRECISE);
-
-  const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+  const auto dist = compact_distance::Field::build(freeMask);
   const double px2 = res * res;
   int nextLabel = 0;
   cv::Mat1i lab;
   {
-    cv::Mat1b core(rows, cols, uchar(0));
-    {
-      // The structuring element contains its centre. A dilation is already
-      // >= the old value, so the additional elementwise max was redundant.
-      // Reuse two buffers and release them before component labelling.
-      cv::Mat Wm = dist.clone(), grown;
-      const cv::Mat wallMask = freeMask == 0;
-      const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
-      for (int i = 0; i < steps; ++i) {
-        cv::dilate(Wm, grown, kernel);
-        grown.setTo(0.0f, wallMask);
-        std::swap(Wm, grown);
-      }
-      const cv::Mat1f W = Wm;
-      for (int y = 0; y < rows; ++y) {
-        const float *d = dist.ptr<float>(y), *w = W.ptr<float>(y);
-        uchar *c = core.ptr<uchar>(y);
-        for (int x = 0; x < cols; ++x)
-          c[x] = (d[x] > 2.0f && w[x] > 0.0f && d[x] > params.clearanceCutRatio * w[x]) ? 255 : 0;
-      }
-    }
+    const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
+    const cv::Mat1b core = compact_distance::coreMask(dist, cv::Rect(0,0,cols,rows),
+                                                      freeMask, steps, params.clearanceCutRatio);
     cv::Mat stats, centres;
     // The component raster is no longer needed after remapping. Reuse it as
     // the first-growth label matrix instead of allocating a second CV_32S map.
@@ -437,7 +417,7 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   // fronts meet at the narrowest point between two cores.
   static const int dx8[8] = {1, -1, 0, 0, 1, 1, -1, -1};
   static const int dy8[8] = {0, 0, 1, -1, 1, -1, 1, -1};
-  auto flood = [&](cv::Mat1i &l, const cv::Mat1b &area, const cv::Mat1f &distance) {
+  auto flood = [&](cv::Mat1i &l, const cv::Mat1b &area, const auto &distance) {
     const int rows = l.rows, cols = l.cols;
     struct Item { float d; int idx; int label; bool operator<(const Item &o) const { return d < o.d; } };
     std::priority_queue<Item> pq;
@@ -543,33 +523,12 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       if (roi.empty()) continue;
       cv::Mat1i zoneLabels = lab(roi);
       const cv::Mat1b zoneRoi = zoneLabels == zid;
-      const cv::Mat1f distRoi = dist(roi);
+      const compact_distance::View distRoi{dist, roi};
       cv::Mat1i part;
       int nparts = 0;
       {
-        cv::Mat1b subRoi(roi.size(), uchar(0));
-        {
-          const cv::Mat1b outside = zoneRoi == 0;
-          cv::Mat Wz, g;
-          distRoi.copyTo(Wz);
-          Wz.setTo(0.0f, outside);
-          for (int i = 0; i < splitSteps; ++i) {
-            cv::dilate(Wz, g, kernel);
-            g.setTo(0.0f, outside);
-            std::swap(Wz, g);
-          }
-          const cv::Mat1f Wzf = Wz;
-          for (int y = 0; y < roi.height; ++y) {
-            const auto *zone = zoneRoi.ptr<uchar>(y);
-            const auto *d = distRoi.ptr<float>(y);
-            const auto *w = Wzf.ptr<float>(y);
-            auto *sub = subRoi.ptr<uchar>(y);
-            for (int x = 0; x < roi.width; ++x)
-              if (zone[x] && d[x] > 2.0f && w[x] > 0.0f &&
-                  d[x] > params.clearanceCutRatio * w[x])
-                sub[x] = 255;
-          }
-        } // Release the two local distance windows before labelling.
+        const cv::Mat1b subRoi = compact_distance::coreMask(dist, roi, zoneRoi,
+                                                           splitSteps, params.clearanceCutRatio);
         cv::Mat sst, sc;
         const int ns = connectedComponentsWithStatsST(subRoi, part, sst, sc, 8, CV_32S);
         std::vector<int> remap(static_cast<size_t>(ns), 0);
