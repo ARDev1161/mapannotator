@@ -57,6 +57,27 @@ int main() {
     CHECK(rejected);
     std::filesystem::remove(first.path);
 
+    // Read the old version, migrate losslessly, and verify manual annotations.
+    tracking::Snapshot legacy{"legacy","tracking-v1.json",{}};
+    std::ofstream(legacy.path) << R"({"version":1,"map_id":"legacy","next_id":2,"zones":[{"id":1,"state":"active","merged_into":0,"type":"Unknown","pending":"","votes":0,"name":"Kitchen","manual_type":"Room.Kitchenette","cells":[[1,2],[1,3],[4,5]],"peaks":[],"history":["1 0 1 "]}]})";
+    std::filesystem::remove(legacy.path + ".v1.bak");
+    legacy.load();
+    const auto shape = legacy.tracker.tracks.at(1).shape;
+    const auto oldHistory = legacy.tracker.tracks.at(1).history;
+    legacy.save();
+    tracking::Snapshot migrated{"legacy",legacy.path,{}};
+    migrated.load();
+    CHECK(migrated.tracker.next == 2);
+    CHECK(migrated.tracker.tracks.at(1).shape.cells == shape.cells);
+    CHECK(migrated.tracker.tracks.at(1).history == oldHistory);
+    CHECK(migrated.tracker.tracks.at(1).name == "Kitchen");
+    CHECK(migrated.tracker.tracks.at(1).manualType == "Room.Kitchenette");
+    tracking::Snapshot backup{"legacy",legacy.path + ".v1.bak",{}};
+    backup.load();
+    CHECK(backup.loadedLegacy && backup.tracker.tracks.at(1).shape.cells == shape.cells);
+    std::filesystem::remove(legacy.path);
+    std::filesystem::remove(backup.path);
+
     cv::Mat1b raw(40,80,uchar(0)), unknown(40,80,uchar(0));
     raw(cv::Rect(3,3,30,30)).setTo(255);
     raw(cv::Rect(43,3,30,30)).setTo(255);

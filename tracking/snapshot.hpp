@@ -5,6 +5,7 @@ namespace tracking {
 struct Snapshot {
     std::string mapId, path;
     Tracker tracker;
+    bool loadedLegacy = false;
     void load();
     void save() const;
 };

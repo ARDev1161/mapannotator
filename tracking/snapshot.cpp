@@ -34,16 +34,16 @@ std::string encode(const std::set<Cell>& cells) {
     return out.str();
 }
 
-std::set<Cell> decode(const std::string& encoded) {
+std::set<Cell> decode(const std::string& encoded, size_t maxCells = 10000000) {
     std::istringstream in(encoded);
     in.imbue(std::locale::classic());
     std::set<Cell> cells;
     int x, first, last;
     while (!(in >> std::ws).eof()) {
         require(bool(in >> x >> first >> last));
-        require(first <= last && last - static_cast<long long>(first) < 10000000);
+        require(first <= last && static_cast<unsigned long long>(last - static_cast<long long>(first)) < maxCells);
         for (long long y=first; y<=last; ++y) {
-            require(cells.size() < 10000000);
+            require(cells.size() < maxCells);
             require(cells.emplace(x,static_cast<int>(y)).second);
         }
     }
@@ -55,9 +55,11 @@ std::set<Cell> decode(const std::string& encoded) {
 void Snapshot::load() {
     require(!mapId.empty() && !path.empty());
     checkText(mapId);
+    loadedLegacy = false;
     if (!std::filesystem::exists(path)) return;
     const YAML::Node root = YAML::LoadFile(path);
-    require(root["version"].as<int>() == 1 && root["map_id"].as<std::string>() == mapId);
+    const int version = root["version"].as<int>();
+    require((version == 1 || version == 2) && root["map_id"].as<std::string>() == mapId);
     Tracker loaded;
     loaded.next = root["next_id"].as<int>();
     require(loaded.next > 0 && root["zones"].IsSequence());
@@ -76,10 +78,19 @@ void Snapshot::load() {
         t.pending = z["pending"].as<std::string>();
         t.votes = z["votes"].as<int>();
         require(t.votes >= 0 && t.votes < 3);
-        require(z["cells"].IsSequence() && z["peaks"].IsSequence() && z["peaks"].size() <= 24);
-        for (const auto& c : z["cells"]) {
-            require(c.IsSequence() && c.size() == 2);
-            t.shape.cells.emplace(c[0].as<int>(), c[1].as<int>());
+        require(z["peaks"].IsSequence() && z["peaks"].size() <= 24);
+        if (version == 1) {
+            require(z["cells"].IsSequence());
+            for (const auto& c : z["cells"]) {
+                require(c.IsSequence() && c.size() == 2);
+                t.shape.cells.emplace(c[0].as<int>(), c[1].as<int>());
+            }
+        } else {
+            require(z["cells_rle"].IsScalar());
+            // v2 uses the same exact vertical runs as the historical masks.
+            // Do not impose the historical 10M-cell cap on current shapes.
+            t.shape.cells = decode(z["cells_rle"].as<std::string>(),
+                                   static_cast<size_t>(std::numeric_limits<int>::max()));
         }
         require(!t.shape.cells.empty());
         if (const auto past = z["history"]) {
@@ -96,6 +107,7 @@ void Snapshot::load() {
         }
     }
     tracker = std::move(loaded);
+    loadedLegacy = version == 1;
 }
 
 void Snapshot::save() const {
@@ -106,7 +118,7 @@ void Snapshot::save() const {
     out.exceptions(std::ios::failbit | std::ios::badbit);
     out.open(tmp);
     out.imbue(std::locale::classic());
-    out << std::setprecision(17) << R"({"version":1,"map_id":)" << std::quoted(mapId)
+    out << std::setprecision(17) << R"({"version":2,"map_id":)" << std::quoted(mapId)
         << R"(,"next_id":)" << tracker.next << R"(,"zones":[)";
     bool first = true;
     for (const auto& [id,t] : tracker.tracks) {
@@ -120,15 +132,9 @@ void Snapshot::save() const {
             << R"(,"merged_into":)" << t.mergedInto << R"(,"type":)" << std::quoted(t.type)
             << R"(,"manual_type":)" << std::quoted(t.manualType) << R"(,"name":)" << std::quoted(t.name)
             << R"(,"pending":)" << std::quoted(t.pending) << R"(,"votes":)" << t.votes
-            << R"(,"cells":[)";
+            << R"(,"cells_rle":)" << std::quoted(encode(t.shape.cells))
+            << R"(,"peaks":[)";
         bool comma = false;
-        for (auto [x,y] : t.shape.cells) {
-            if (comma) out << ',';
-            comma = true;
-            out << '[' << x << ',' << y << ']';
-        }
-        out << R"(],"peaks":[)";
-        comma = false;
         for (auto p : t.shape.peaks) {
             if (comma) out << ',';
             comma = true;
@@ -145,6 +151,13 @@ void Snapshot::save() const {
     }
     out << "]}\n";
     out.close();
+    // Preserve the original v1 file once, for rollback to older binaries.
+    // A failed backup must not overwrite the only legacy snapshot.
+    if (loadedLegacy && std::filesystem::exists(path)) {
+        const auto backup = path + ".v1.bak";
+        if (!std::filesystem::exists(backup))
+            std::filesystem::copy_file(path, backup, std::filesystem::copy_options::none);
+    }
     std::filesystem::rename(tmp, path);
 }
 } // namespace tracking

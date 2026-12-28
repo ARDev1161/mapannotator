@@ -269,6 +269,13 @@ given file. When changing rooms or coordinate frames, restart the node with
 a different pair of parameters. If the `map_id` does not match or reading the
 file fails, processing stops rather than overwriting the file.
 
+The compact snapshot format (version 2) stores both the current footprint and
+its history as exact run-length encoded vertical cell intervals. Version 1
+snapshots can still be read and are migrated on the next successful save,
+preserving IDs, cells, types, and manual annotations. A one-time
+`<path>.v1.bak` copy is kept for rollback: older versions of MapAnnotator
+cannot read a version 2 snapshot. The existing JSON metadata remains editable.
+
 ### What changes
 
 - Before graph construction, local labels are replaced by persistent IDs.
