@@ -3,7 +3,7 @@ on:
   push:
     branches: [feat/stable-zone-identities]
   pull_request:
-    paths: ['tracking/**', 'tests/*tracking*', 'tests/tracker_test.cpp', 'ros2_node.cpp', 'map_processing.cpp', 'pddl/**', '.github/workflows/stable-zones.yml']
+    paths: ['tracking/**', 'tests/*tracking*', 'tests/tracker_test.cpp', 'ros2_node.cpp', 'main.cpp', 'map_processing.cpp', 'segmentation/**', 'preparing/**', 'quality/**', 'CMakeLists.txt', 'pddl/**', '.github/workflows/stable-zones.yml']
 permissions:
   contents: read
 jobs:
