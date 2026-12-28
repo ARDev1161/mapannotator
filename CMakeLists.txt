@@ -28,7 +28,7 @@ endif()
 
 set(ZONEGRAPH_SRC
     tracking/tracker.cpp tracking/geometry.cpp tracking/snapshot.cpp
-    mapgraph/zonegraph.hpp mapgraph/zonegraph.cpp
+    mapgraph/zonegraph.hpp mapgraph/zonegraph.cpp mapgraph/build_graph.cpp
     mapgraph/zoneconfig.hpp
     mapgraph/zone_graph_dot.hpp mapgraph/zone_graph_draw.hpp
     mapgraph/typeregistry.h mapgraph/typeregistry.cpp
@@ -40,7 +40,7 @@ set(PREPARING_SRC
 
 set(SEGMENTATION_SRC
     segmentation/endpoints.h segmentation/legacy_wall_extension.cpp
-    segmentation/segmentation.hpp segmentation/segmentation.cpp
+    segmentation/segmentation.hpp segmentation/segmentation.cpp segmentation/zone_overlay.cpp
     segmentation/labelmapping.hpp
     segmentation/zoneclassifier.h segmentation/zoneclassifier.cpp
 )

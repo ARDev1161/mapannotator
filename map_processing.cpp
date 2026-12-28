@@ -1,20 +1,14 @@
 #include "map_processing.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdlib>
-#include <deque>
-#include <filesystem>
-#include <fstream>
 #include <limits>
 #include <optional>
 #include <queue>
 #include <string>
 #include <type_traits>
 
-#include "mapgraph/zone_graph_dot.hpp"
-#include "mapgraph/zone_graph_draw.hpp"
 #include "segmentation/clearance_growth.hpp"
 #include "segmentation/component_roi.hpp"
 #include "segmentation/run_components.hpp"
@@ -22,165 +16,7 @@
 #include "segmentation/hybrid_label_grid.hpp"
 #include "segmentation/compact_distance.hpp"
 #include "segmentation/packed_area.hpp"
-#include "segmentation/zone_overlay.hpp"
-#include "segmentation/zone_adjacency.hpp"
-#include "segmentation/zoneclassifier.h"
 #include "utils.hpp"
-
-using namespace mapping;
-
-static cv::Vec3b labelColor(int label) {
-  cv::RNG rng(static_cast<uint64_t>(label) * 9781u + 13579u);
-  return cv::Vec3b(rng.uniform(60, 255), rng.uniform(60, 255),
-                   rng.uniform(60, 255));
-}
-
-void renderZonesOverlayInto(const std::vector<ZoneMask> &zones,
-                           const cv::Mat &baseImage,
-                           const Segmentation::CropInfo &cropInfo,
-                           cv::Mat &out, double alpha) {
-  CV_Assert(!baseImage.empty());
-  const cv::Rect roi(cropInfo.left, cropInfo.top,
-               baseImage.cols - cropInfo.left - cropInfo.right,
-               baseImage.rows - cropInfo.top - cropInfo.bottom);
-  zone_overlay::render(zones, baseImage, roi, alpha, labelColor, out);
-}
-
-cv::Mat renderZonesOverlay(const std::vector<ZoneMask> &zones,
-                           const cv::Mat &baseImage,
-                           const Segmentation::CropInfo &cropInfo,
-                           double alpha) {
-  cv::Mat out;
-  renderZonesOverlayInto(zones, baseImage, cropInfo, out, alpha);
-  return out;
-}
-
-//--------------------------------------------------------------------------
-//  buildZoneIndex()
-//--------------------------------------------------------------------------
-static std::unordered_map<int, const ZoneMask *>
-buildZoneIndex(const std::vector<ZoneMask> &zones) {
-  std::unordered_map<int, const ZoneMask *> index;
-  index.reserve(zones.size());
-
-  for (const auto &z : zones)
-    index.emplace(z.label, &z);
-
-  return index;
-}
-
-//--------------------------------------------------------------------------
-//  annotateGraph()
-//--------------------------------------------------------------------------
-static void annotateGraph(ZoneGraph &graph, const std::string &rulefile, tracking::Tracker* tracker) {
-  static ZoneClassifier clf{rulefile};
-
-  for (auto &node : graph.allNodes()) {
-    ZoneFeatures f = node->features();
-    ZoneType t = clf.classify(f);
-
-    if (tracker) {
-      auto& track = tracker->tracks.at(static_cast<int>(node->id()));
-      auto path = track.observeType(t.path());
-      if (!track.manualType.empty()) path = track.manualType;
-      if (path != t.path()) {
-        t = clf.resolve(path);
-        if (!t.info && path != "Unknown")
-          throw std::runtime_error("Unknown zone type: " + path);
-      }
-    }
-    node->setType(t);
-    // std::cerr << "Zone #" << node->id() << " → " << t.path() << '\n';
-  }
-}
-
-//--------------------------------------------------------------------------
-//  buildGraph()
-//--------------------------------------------------------------------------
-void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
-                const MapInfo &mapParams,
-                const std::unordered_map<int, cv::Point> &centroids, tracking::Tracker* tracker, bool graphFiles) {
-  auto add = [&](ZoneId id, ZoneType t, cv::Point2d c, double area,
-                 double perimeter) {
-    graphOut.addNode(id, t, area, perimeter, c,
-                               {{{c.x - 0.5, c.y - 0.5},
-                                 {c.x + 0.5, c.y - 0.5},
-                                 {c.x + 0.5, c.y + 0.5},
-                                 {c.x - 0.5, c.y + 0.5}}});
-  };
-
-  std::unordered_map<int, std::vector<int>> zoneGraph =
-      zone_adjacency::fromRuns(zones, cv::Size(mapParams.width, mapParams.height), true);
-
-  // Assume map resolution is 5 cm per pixel ⇒ area per pixel = 0.05 × 0.05 m².
-  const double kAreaPerPixel = tracker ? mapParams.resolution * mapParams.resolution : 0.05 * 0.05;
-
-  auto zoneIndex = buildZoneIndex(zones);
-
-  // Создаем ноды графа
-  for (auto centroid : centroids) {
-    // размещаем вершины (координаты в «метрах»)
-    add(centroid.first, ZoneType{}, pixelToWorld(centroid.second, mapParams),
-        (zoneIndex[centroid.first] ? zoneIndex[centroid.first]->area() * kAreaPerPixel : 0.0), 10);
-
-    // строим рёбра
-    // std::cerr << "Zone " << std::to_string(centroid.first) << centroid.second
-              // << " neighbours:";
-    for (auto neighbour : zoneGraph[centroid.first]) {
-      // std::cerr << ' ' << neighbour;
-      graphOut.connectZones(centroid.first, neighbour, 1.4);
-    }
-    // std::cerr << '\n';
-  }
-
-  auto locateRules = []() -> std::string {
-    namespace fs = std::filesystem;
-    if (const char *env = std::getenv("MAPANNOTATOR_RULES_PATH")) {
-      fs::path env_path(env);
-      if (fs::exists(env_path))
-        return env_path.string();
-    }
-    const std::vector<fs::path> candidates = {
-        fs::path("config") / "rules.yaml", fs::path("../config") / "rules.yaml",
-        fs::path("share") / "mapannotator" / "config" / "rules.yaml"};
-    for (const auto &p : candidates) {
-      if (fs::exists(p))
-        return p.string();
-    }
-    if (const char *ament_prefix = std::getenv("AMENT_PREFIX_PATH")) {
-      std::string prefixes(ament_prefix);
-      size_t start = 0;
-      while (start <= prefixes.size()) {
-        size_t end = prefixes.find(':', start);
-        std::string prefix = prefixes.substr(start, end - start);
-        if (!prefix.empty()) {
-          fs::path candidate = fs::path(prefix) / "share" / "mapannotator" / "config" / "rules.yaml";
-          if (fs::exists(candidate))
-            return candidate.string();
-        }
-        if (end == std::string::npos)
-          break;
-        start = end + 1;
-      }
-    }
-    return (fs::path("config") / "rules.yaml").string();
-  };
-
-  annotateGraph(graphOut, locateRules(), tracker);
-  if (!graphFiles) return;
-
-  /* ---------- DOT‑файл ----------------------------------------------- */
-  std::ofstream dot("graph.dot");
-  writeDot(graphOut, dot);
-
-  /* ---------- Быстрый предварительный просмотр (OpenCV) -------------- */
-  cv::Mat img;
-  drawZoneGraph(graphOut, img, 50.0 /*px/м*/, 7 /*радиус*/,
-                true /*подписи ширины*/, false /*invertY*/,
-                4000 /*max canvas px*/);
-  showMatDebug("Floor‑Plan Graph", img);
-  cv::imwrite("graph_preview.png", img);
-}
 
 //--------------------------------------------------------------------------
 //  segmentByNormalizedClearance()
@@ -223,26 +59,51 @@ buildCoreComponents(const compact_distance::Field& dist, cv::Rect global,
     return std::nullopt;
 }
 
-template<class Store,class Area>
-std::vector<ZoneMask>
-segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
-                      LabelsInfo &labels,const SegmentationParams &params)
-{
-  using Label=typename Store::value_type;
-  constexpr bool hybrid=Store::is_hybrid;
-  CV_Assert(!freeMask.empty());
-  const double res = params.resolution > 0.0 ? params.resolution : 0.05;
+template<class Store, class Components>
+void paintComponent(Store& lab, const Components& cc, int component,
+                    typename Store::value_type label, int cols) {
+  cc.forRuns(component, [&](const auto& r) {
+    lab.fill(r.y * cols + r.begin, r.end - r.begin, label);
+  });
+}
+
+constexpr int dx8[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+constexpr int dy8[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+
+template<class Distance>
+void floodLocalParts(cv::Mat1i &l, const cv::Mat1b &area, const Distance &distance) {
+    const int rows = l.rows, cols = l.cols;
+    struct Item { float d; int idx; int label; bool operator<(const Item &o) const { return d < o.d; } };
+    std::priority_queue<Item> pq;
+    auto pushNeighbours = [&](int y, int x, int label) {
+      for (int k = 0; k < 8; ++k) {
+        const int ny = y + dy8[k], nx = x + dx8[k];
+        if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
+        if (!area(ny, nx) || l(ny, nx)) continue;
+        pq.push({distance(ny, nx), ny * cols + nx, label});
+      }
+    };
+    for (int y = 0; y < rows; ++y)
+      for (int x = 0; x < cols; ++x)
+        if (l(y, x) && area(y, x)) pushNeighbours(y, x, l(y, x));
+    while (!pq.empty()) {
+      const Item it = pq.top();
+      pq.pop();
+      const int y = it.idx / cols, x = it.idx % cols;
+      if (l(y, x)) continue;
+      l(y, x) = it.label;
+      pushNeighbours(y, x, it.label);
+    }
+  }
+
+template<class Store, class Area, class AllocateLabel>
+void seedZoneCores(Store& lab, const Area& freeMask,
+                   const compact_distance::Field& dist,
+                   const SegmentationParams& params, double res, double px2,
+                   AllocateLabel& allocateLabel) {
+  using Label = typename Store::value_type;
+  constexpr bool hybrid = Store::is_hybrid;
   const int rows = freeMask.rows, cols = freeMask.cols;
-  const double px2 = res * res;
-  int nextLabel = 0;
-  auto allocateLabel = [&]() -> Label {
-    if (nextLabel >= std::numeric_limits<Label>::max()) throw LabelCapacityExceeded{};
-    return static_cast<Label>(++nextLabel);
-  };
-  Store lab(freeMask);
-  auto paintComponent = [&](const auto& cc,int c,Label label){
-    cc.forRuns(c,[&](const auto& r){lab.fill(r.y*cols+r.begin,r.end-r.begin,label);});
-  };
   {
     const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
     const cv::Rect whole(0,0,cols,rows);
@@ -254,7 +115,7 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
       if constexpr (!hybrid) lab.initialize();
       for (int c = 0; c < int(cc->components().size()); ++c)
         if (cc->components()[c].area >= minCorePx)
-          paintComponent(*cc,c,allocateLabel());
+          paintComponent(lab,*cc,c,allocateLabel(),cols);
     } else {
       cv::Mat stats, centres;
       cv::Mat1i dense;
@@ -280,40 +141,23 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
     }
   }
 
-  // Flood the rest of `area` from the labelled cores, widest places first:
-  // fronts meet at the narrowest point between two cores.
-  static const int dx8[8] = {1, -1, 0, 0, 1, 1, -1, -1};
-  static const int dy8[8] = {0, 0, 1, -1, 1, -1, 1, -1};
-  auto flood = [&](cv::Mat1i &l, const cv::Mat1b &area, const auto &distance) {
-    const int rows = l.rows, cols = l.cols;
-    struct Item { float d; int idx; int label; bool operator<(const Item &o) const { return d < o.d; } };
-    std::priority_queue<Item> pq;
-    auto pushNeighbours = [&](int y, int x, int label) {
-      for (int k = 0; k < 8; ++k) {
-        const int ny = y + dy8[k], nx = x + dx8[k];
-        if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
-        if (!area(ny, nx) || l(ny, nx)) continue;
-        pq.push({distance(ny, nx), ny * cols + nx, label});
-      }
-    };
-    for (int y = 0; y < rows; ++y)
-      for (int x = 0; x < cols; ++x)
-        if (l(y, x) && area(y, x)) pushNeighbours(y, x, l(y, x));
-    while (!pq.empty()) {
-      const Item it = pq.top();
-      pq.pop();
-      const int y = it.idx / cols, x = it.idx % cols;
-      if (l(y, x)) continue;
-      l(y, x) = it.label;
-      pushNeighbours(y, x, it.label);
-    }
-  };
+}
+
+template<class Store, class Area>
+void growZoneCores(Store& lab, const Area& freeMask,
+                   const compact_distance::Field& dist) {
+  constexpr bool hybrid = Store::is_hybrid;
   if constexpr (hybrid) clearance_growth::growOnGrid(lab,freeMask,dist);
   else clearance_growth::growByPathClearance(lab.mat(),freeMask,dist);
   lab.finishGrowth();
 
-  // Free space no core reached (an isolated area): a zone of its own if big enough.
-  const int minZonePx = std::max(1, static_cast<int>(std::lround(params.minZoneAreaM2 / px2)));
+}
+
+template<class Store, class Area, class AllocateLabel>
+void labelUnreachedComponents(Store& lab, const Area& freeMask,
+                              int minZonePx, AllocateLabel& allocateLabel) {
+  using Label = typename Store::value_type;
+  const int rows = freeMask.rows, cols = freeMask.cols;
   {
     // Feed unreached pixels directly one row at a time. No extra full map
     // mask is needed unless a fragmented component set falls back to CCL.
@@ -327,7 +171,7 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
     };
     if(auto cc=run_components::Components::buildRows(freeMask.size(),8,rowAt)){
       for (int c=0;c<int(cc->components().size());++c)
-        if(cc->components()[c].area>=minZonePx)paintComponent(*cc,c,allocateLabel());
+        if(cc->components()[c].area>=minZonePx)paintComponent(lab,*cc,c,allocateLabel(),cols);
     } else {
       cv::Mat1b unreached(freeMask.size());
       for(int y=0;y<rows;++y){const auto* src=rowAt(y);std::copy(src,src+cols,unreached.ptr<uchar>(y));}
@@ -343,6 +187,11 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
     }
   }
 
+}
+
+template<class Store>
+void mergeSmallZones(Store& lab, int rows, int cols, int minZonePx) {
+  using Label = typename Store::value_type;
   // Merge zones smaller than minZoneAreaM2 into the neighbour they share the
   // longest border with (or drop them if they have none).
   for (;;) {
@@ -377,6 +226,14 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
     }
   }
 
+}
+
+template<class Store, class AllocateLabel>
+void splitLargeZones(Store& lab, const compact_distance::Field& dist,
+                     const SegmentationParams& params, double res, double px2,
+                     int rows, int cols, int nextLabel, AllocateLabel& allocateLabel) {
+  using Label = typename Store::value_type;
+  constexpr bool hybrid = Store::is_hybrid;
   // Second pass: split big zones at their own narrowings with a larger window
   // computed only inside the zone (the corridors cut off above no longer count).
   if (params.splitMinAreaM2 > 0.0 && params.splitWindowM > 0.0) {
@@ -455,7 +312,7 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
         }
       } // CCL stats and seed mask are no longer needed by the flood.
       if(zoneRoi.empty())fillMask({0,0,roi.width,roi.height},zoneRoi);
-      flood(part, zoneRoi, distRoi);
+      floodLocalParts(part, zoneRoi, distRoi);
       // merge parts below splitMinPartM2 into the neighbour with the longest border
       for (;;) {
         std::unordered_map<int, int> pa;
@@ -505,6 +362,12 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
     }
   }
 
+}
+
+template<class Store>
+std::vector<ZoneMask> encodeZones(Store& lab, const compact_distance::Field& dist,
+                                  LabelsInfo& labels, int rows, int cols, int nextLabel) {
+  using Label = typename Store::value_type;
   // Compact zone IDs in the original ascending order and encode all zones
   // directly from the final raster in one row-major pass. No dense per-zone
   // mask is ever allocated by the clearance segmenter.
@@ -541,6 +404,32 @@ segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
   }
   labels.numLabels = static_cast<int>(zones.size()) + 1;
   return zones;
+}
+
+template<class Store,class Area>
+std::vector<ZoneMask>
+segmentWithLabelStore(const Area &freeMask,const compact_distance::Field& dist,
+                      LabelsInfo &labels,const SegmentationParams &params)
+{
+  using Label=typename Store::value_type;
+  CV_Assert(!freeMask.empty());
+  const double res = params.resolution > 0.0 ? params.resolution : 0.05;
+  const int rows = freeMask.rows, cols = freeMask.cols;
+  const double px2 = res * res;
+  int nextLabel = 0;
+  auto allocateLabel = [&]() -> Label {
+    if (nextLabel >= std::numeric_limits<Label>::max()) throw LabelCapacityExceeded{};
+    return static_cast<Label>(++nextLabel);
+  };
+  Store lab(freeMask);
+
+  seedZoneCores(lab, freeMask, dist, params, res, px2, allocateLabel);
+  growZoneCores(lab, freeMask, dist);
+  const int minZonePx = std::max(1, static_cast<int>(std::lround(params.minZoneAreaM2 / px2)));
+  labelUnreachedComponents(lab, freeMask, minZonePx, allocateLabel);
+  mergeSmallZones(lab, rows, cols, minZonePx);
+  splitLargeZones(lab, dist, params, res, px2, rows, cols, nextLabel, allocateLabel);
+  return encodeZones(lab, dist, labels, rows, cols, nextLabel);
 }
 
 template<class Area>
