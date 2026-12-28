@@ -17,6 +17,7 @@
 #include "segmentation/endpoints.h"
 #include "segmentation/clearance_growth.hpp"
 #include "segmentation/component_roi.hpp"
+#include "segmentation/run_components.hpp"
 #include "segmentation/compact_distance.hpp"
 #include "segmentation/zone_overlay.hpp"
 #include "segmentation/zone_adjacency.hpp"
@@ -392,18 +393,25 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
     const cv::Mat1b core = compact_distance::coreMask(dist, cv::Rect(0,0,cols,rows),
                                                       freeMask, steps, params.clearanceCutRatio);
-    cv::Mat stats, centres;
-    // The component raster is no longer needed after remapping. Reuse it as
-    // the first-growth label matrix instead of allocating a second CV_32S map.
-    const int nCore = connectedComponentsWithStatsST(core, lab, stats, centres, 8, CV_32S);
     const int minCorePx = std::max(1, static_cast<int>(std::lround(params.minCoreAreaM2 / px2)));
-    std::vector<int> remap(static_cast<size_t>(std::max(nCore, 1)), 0);
-    for (int c = 1; c < nCore; ++c)
-      if (stats.at<int>(c, cv::CC_STAT_AREA) >= minCorePx)
-        remap[c] = ++nextLabel;
-    for (int y = 0; y < rows; ++y) {
-      int *row = lab.ptr<int>(y);
-      for (int x = 0; x < cols; ++x) row[x] = remap[row[x]];
+    if (auto cc = run_components::Components::build(core, 8)) {
+      // Preserve the exact OpenCV component order, but write accepted cores
+      // directly into the growth raster without native CCL scratch.
+      lab = cv::Mat1i::zeros(core.size());
+      for (int c = 0; c < int(cc->components().size()); ++c)
+        if (cc->components()[c].area >= minCorePx)
+          cc->paint(lab, c, ++nextLabel);
+    } else {
+      cv::Mat stats, centres;
+      const int nCore = connectedComponentsWithStatsST(core, lab, stats, centres, 8, CV_32S);
+      std::vector<int> remap(static_cast<size_t>(std::max(nCore, 1)), 0);
+      for (int c = 1; c < nCore; ++c)
+        if (stats.at<int>(c, cv::CC_STAT_AREA) >= minCorePx)
+          remap[c] = ++nextLabel;
+      for (int y = 0; y < rows; ++y) {
+        int *row = lab.ptr<int>(y);
+        for (int x = 0; x < cols; ++x) row[x] = remap[row[x]];
+      }
     }
   }
 
@@ -440,14 +448,34 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   // Free space no core reached (an isolated area): a zone of its own if big enough.
   const int minZonePx = std::max(1, static_cast<int>(std::lround(params.minZoneAreaM2 / px2)));
   {
-    cv::Mat1b unreached = freeMask & (lab == 0);
-    if (cv::countNonZero(unreached)) {
-      cv::Mat ul, ust, uc;
-      const int nu = connectedComponentsWithStatsST(unreached, ul, ust, uc, 8, CV_32S);
-      for (int c = 1; c < nu; ++c) {
-        if (ust.at<int>(c, cv::CC_STAT_AREA) < minZonePx) continue;
-        const int label = ++nextLabel;
-        lab.setTo(label, ul == c);
+    cv::Mat1b unreached(freeMask.size());
+    bool any = false;
+    for (int y = 0; y < rows; ++y) {
+      const auto *free = freeMask.ptr<uchar>(y);
+      const auto *labels = lab.ptr<int>(y);
+      auto *dst = unreached.ptr<uchar>(y);
+      for (int x = 0; x < cols; ++x) {
+        dst[x] = free[x] && !labels[x] ? 255 : 0;
+        any |= dst[x] != 0;
+      }
+    }
+    if (any) {
+      if (auto cc = run_components::Components::build(unreached, 8)) {
+        for (int c = 0; c < int(cc->components().size()); ++c)
+          if (cc->components()[c].area >= minZonePx)
+            cc->paint(lab, c, ++nextLabel);
+      } else {
+        cv::Mat1i ul;
+        cv::Mat ust, uc;
+        const int nu = connectedComponentsWithStatsST(unreached, ul, ust, uc, 8, CV_32S);
+        std::vector<int> remap(nu, 0);
+        for (int c = 1; c < nu; ++c)
+          if (ust.at<int>(c, cv::CC_STAT_AREA) >= minZonePx) remap[c] = ++nextLabel;
+        for (int y = 0; y < rows; ++y) {
+          const auto *src = ul.ptr<int>(y);
+          auto *dst = lab.ptr<int>(y);
+          for (int x = 0; x < cols; ++x) if (remap[src[x]]) dst[x] = remap[src[x]];
+        }
       }
     }
   }
@@ -477,7 +505,10 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     int target = 0, best = 0;
     for (const auto &[o, b] : border)
       if (b > best) { best = b; target = o; }
-    lab.setTo(target, lab == smallest);
+    for (int y = 0; y < rows; ++y) {
+      auto *p = lab.ptr<int>(y);
+      for (int x = 0; x < cols; ++x) if (p[x] == smallest) p[x] = target;
+    }
   }
 
   // Second pass: split big zones at their own narrowings with a larger window
@@ -523,15 +554,24 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       {
         const cv::Mat1b subRoi = compact_distance::coreMask(dist, roi, zoneRoi,
                                                            splitSteps, params.clearanceCutRatio);
-        cv::Mat sst, sc;
-        const int ns = connectedComponentsWithStatsST(subRoi, part, sst, sc, 8, CV_32S);
-        std::vector<int> remap(static_cast<size_t>(ns), 0);
-        for (int c = 1; c < ns; ++c)
-          if (sst.at<int>(c, cv::CC_STAT_AREA) >= subCorePx) remap[c] = ++nparts;
-        if (nparts < 2) continue;
-        for (int y = 0; y < roi.height; ++y) {
-          int *p = part.ptr<int>(y);
-          for (int x = 0; x < roi.width; ++x) p[x] = remap[p[x]];
+        if (auto cc = run_components::Components::build(subRoi, 8)) {
+          for (const auto &c : cc->components()) if (c.area >= subCorePx) ++nparts;
+          if (nparts < 2) continue;
+          part = cv::Mat1i::zeros(subRoi.size());
+          int label = 0;
+          for (int c = 0; c < int(cc->components().size()); ++c)
+            if (cc->components()[c].area >= subCorePx) cc->paint(part, c, ++label);
+        } else {
+          cv::Mat sst, sc;
+          const int ns = connectedComponentsWithStatsST(subRoi, part, sst, sc, 8, CV_32S);
+          std::vector<int> remap(static_cast<size_t>(ns), 0);
+          for (int c = 1; c < ns; ++c)
+            if (sst.at<int>(c, cv::CC_STAT_AREA) >= subCorePx) remap[c] = ++nparts;
+          if (nparts < 2) continue;
+          for (int y = 0; y < roi.height; ++y) {
+            int *p = part.ptr<int>(y);
+            for (int x = 0; x < roi.width; ++x) p[x] = remap[p[x]];
+          }
         }
       } // CCL stats and seed mask are no longer needed by the flood.
       flood(part, zoneRoi, distRoi);
@@ -560,7 +600,10 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
         int target = 0, best = 0;
         for (const auto &[o, b] : border)
           if (b > best) { best = b; target = o; }
-        part.setTo(target, part == smallest);
+        for (int y = 0; y < roi.height; ++y) {
+          auto *p = part.ptr<int>(y);
+          for (int x = 0; x < roi.width; ++x) if (p[x] == smallest) p[x] = target;
+        }
       }
       std::vector<uchar> present(static_cast<size_t>(nparts) + 1, 0);
       for (int y = 0; y < roi.height; ++y)
@@ -569,8 +612,14 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       std::vector<int> qs;
       for (int q = 1; q <= nparts; ++q)
         if (present[q]) qs.push_back(q);
-      for (size_t i = 1; i < qs.size(); ++i)   // the first part keeps the zone id
-        zoneLabels.setTo(++nextLabel, part == qs[i]);
+      // Preserve the old ascending part-ID order and paint in one scan.
+      std::vector<int> partIds(nparts + 1, 0);
+      for (size_t i = 1; i < qs.size(); ++i) partIds[qs[i]] = ++nextLabel;
+      for (int y = 0; y < roi.height; ++y) {
+        const auto *p = part.ptr<int>(y);
+        auto *z = zoneLabels.ptr<int>(y);
+        for (int x = 0; x < roi.width; ++x) if (partIds[p[x]]) z[x] = partIds[p[x]];
+      }
     }
   }
 
