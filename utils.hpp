@@ -53,56 +53,6 @@ static cv::Point2d worldToPixel(const cv::Point2d & world, const MapInfo & mapPa
     return cv::Point2d(px, py);
 }
 
-/// Load map from file as an 8-bit BGR image.
-static cv::Mat loadMapFromFileUint8(const std::filesystem::path& path) {
-    cv::Mat img = cv::imread(path.string(), cv::IMREAD_COLOR);
-    if (img.empty()) {
-        throw std::runtime_error("Could not load image: " + path.string());
-    }
-    return img;
-}
-
-/// Load map from file as float32 image scaled to [0,1].
-static cv::Mat loadMapFromFile(const std::filesystem::path& path) {
-    cv::Mat img = cv::imread(path.string(), cv::IMREAD_COLOR);
-    if (img.empty()) {
-        throw std::runtime_error("Could not load image: " + path.string());
-    }
-    cv::Mat imgFloat;
-    img.convertTo(imgFloat, CV_32FC3, 1.0/255.0);
-    return imgFloat;
-}
-
-/// Load map image from an in-memory buffer.
-static cv::Mat loadMapFromBuffer(const std::vector<uchar>& buffer) {
-    cv::Mat img = cv::imdecode(buffer, cv::IMREAD_COLOR);
-    if (img.empty()) {
-        throw std::runtime_error("Could not decode image from buffer.");
-    }
-    cv::Mat imgFloat;
-    img.convertTo(imgFloat, CV_32FC3, 1.0/255.0);
-    return imgFloat;
-}
-
-/// Convert a 3-channel image to grayscale.
-static cv::Mat makeGray(const cv::Mat& src) {
-    cv::Mat gray;
-    cv::cvtColor(src, gray, cv::COLOR_BGR2GRAY);
-    return gray;
-}
-
-/// Load grayscale image from file.
-static cv::Mat loadGrayMapFromFile(const std::filesystem::path& path) {
-    cv::Mat img = loadMapFromFile(path);
-    return makeGray(img);
-}
-
-/// Load grayscale image from buffer.
-static cv::Mat loadGrayMapFromBuffer(const std::vector<uchar>& buffer) {
-    cv::Mat img = loadMapFromBuffer(buffer);
-    return makeGray(img);
-}
-
 /// Invert an image.
 static cv::Mat makeInvert(const cv::Mat& src) {
     cv::Mat result;
@@ -149,31 +99,6 @@ static cv::Mat erodeBinary(const cv::Mat& src, int kernel_size = 3, int iteratio
     cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(kernel_size, kernel_size));
     cv::erode(src, result, kernel, cv::Point(-1, -1), iterations);
     return result;
-}
-
-/// Compute kernel size from sigma using 2*ceil(3*sigma)+1.
-static int getKernelSize(double sigma) {
-    return static_cast<int>(2 * std::ceil(3 * sigma) + 1);
-}
-
-static std::string type2str(int type) {
-    std::string r;
-    uchar depth = type & CV_MAT_DEPTH_MASK;
-    uchar chans = 1 + (type >> CV_CN_SHIFT);
-
-    switch (depth) {
-        case CV_8U:  r = "8U"; break;
-        case CV_8S:  r = "8S"; break;
-        case CV_16U: r = "16U"; break;
-        case CV_16S: r = "16S"; break;
-        case CV_32S: r = "32S"; break;
-        case CV_32F: r = "32F"; break;
-        case CV_64F: r = "64F"; break;
-        default:     r = "User"; break;
-    }
-    r += "C";
-    r += std::to_string(chans);
-    return r;
 }
 
 /**

@@ -349,18 +349,14 @@ static void annotateGraph(ZoneGraph &graph, const std::string &rulefile, trackin
 void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
                 cv::Mat1i zonesMat, const MapInfo &mapParams,
                 std::unordered_map<int, cv::Point> centroids, tracking::Tracker* tracker) {
-  std::unordered_map<ZoneType, NodePtr> node; // для удобства соединений
-
   auto add = [&](ZoneId id, ZoneType t, cv::Point2d c, double area,
                  double perimeter) {
-    node[t] = graphOut.addNode(id, t, area, perimeter, c,
+    graphOut.addNode(id, t, area, perimeter, c,
                                {{{c.x - 0.5, c.y - 0.5},
                                  {c.x + 0.5, c.y - 0.5},
                                  {c.x + 0.5, c.y + 0.5},
                                  {c.x - 0.5, c.y + 0.5}}});
   };
-
-  auto W = [](double m) { return m; }; // удобный alias
 
   std::unordered_map<int, std::vector<int>> zoneGraph =
       buildZoneAdjacency(zonesMat, /*use8Connectivity=*/true);
@@ -381,7 +377,7 @@ void buildGraph(ZoneGraph &graphOut, std::vector<ZoneMask> zones,
               // << " neighbours:";
     for (auto neighbour : zoneGraph[centroid.first]) {
       // std::cerr << ' ' << neighbour;
-      graphOut.connectZones(centroid.first, neighbour, W(1.4));
+      graphOut.connectZones(centroid.first, neighbour, 1.4);
     }
     // std::cerr << '\n';
   }
@@ -657,22 +653,6 @@ static std::size_t attachPixelsToNearestZone(cv::Mat1b &occupancy,
 //--------------------------------------------------------------------------
 //  segmentByGaussianThreshold()
 //--------------------------------------------------------------------------
-static std::unordered_map<int, cv::Point>
-computeZoneCentroids(const std::vector<ZoneMask> &zones) {
-  std::unordered_map<int, cv::Point> centroids;
-  for (const auto &zone : zones) {
-    cv::Moments m = cv::moments(zone.mask, true);
-    if (m.m00 <= 0.0)
-      continue;
-    int cx = static_cast<int>(std::round(m.m10 / m.m00));
-    int cy = static_cast<int>(std::round(m.m01 / m.m00));
-    cx = std::clamp(cx, 0, zone.mask.cols - 1);
-    cy = std::clamp(cy, 0, zone.mask.rows - 1);
-    centroids[zone.label] = cv::Point(cx, cy);
-  }
-  return centroids;
-}
-
 static LabelsInfo buildLabelsFromZones(const std::vector<ZoneMask> &zones) {
   LabelsInfo info;
   if (zones.empty())
