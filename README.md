@@ -38,6 +38,16 @@ that consumes `nav_msgs/OccupancyGrid` messages.
 5. **Outputs** (`pddl/`, `visualization.hpp`, `ros2_node.cpp`): PDDL,
    visualization, and ROS 2 publication.
 
+The CLI and ROS node link the same static `mapannotator_core` library.
+`map_processing.cpp` orchestrates named clearance stages: seed cores, grow,
+label unreached components, merge small zones, split large zones, and encode
+RLE masks and centroids. Graph construction and overlay generation are kept in
+their own translation units. `map_pipeline` shares map alignment, cropped
+metadata/recovery and annotated overlays across both input adapters. The PGM
+and OccupancyGrid adapters retain their respective unknown-cell conventions,
+defaults, ownership and tracking erosion; map metadata is passed explicitly
+rather than held in mutable file-scope state.
+
 ## Semantic processing sequence
 
 ![Semantic processing steps](docs/semantic_actions.png)
@@ -50,7 +60,7 @@ that consumes `nav_msgs/OccupancyGrid` messages.
 6. Merge small zones, split large zones locally, and compute centroids.
 7. Build the adjacency graph and convert coordinates to metric space.
 8. Classify zones using semantic rules (`ZoneClassifier`, `config/rules.yaml`).
-9. Generate PDDL and visualizations (`PDDLGenerator`, `colorizeSegmentation`).
+9. Generate PDDL and visualizations (`PDDLGenerator`, `renderZonesOverlay`).
 
 ## Segmentation mode
 
@@ -70,6 +80,37 @@ remain supported.
 
 The historical [comparison with the paper](docs/comparison_2303_vs_mapannotator.md)
 describes an earlier implementation, not the current production algorithm.
+
+## Metric geometry and observed openings
+
+Zone area and digital perimeter (including holes) are measured directly from
+the final RLE labels at the actual map resolution. Closed metric cell-edge rings
+represent exterior boundaries, holes and disconnected islands; aspect ratio
+comes from the oriented bounding rectangle rather than an axis-aligned box.
+No segmentation or persistent ID is modified by graph geometry.
+
+A passage must have a shared cell face, with original observations free on both
+sides (PGM intensity ≥250 or ROS occupancy exactly 0). Unknown cells cannot
+create graph edges. Distinct connected openings between the same two zones
+remain distinct even if their widths are equal. Width is a conservative sampled
+local crossing diameter, bounded by the endpoint span and measured against
+original blocked cell squares using compact observed-free row runs or a
+bit-packed fallback. It is not a guarantee of a navigable route throughout a
+zone or collision-free motion for arbitrary robot footprints; Nav2 still
+validates the actual path.
+
+Set `graph.min_passage_width_m` in ROS 2 or in CLI YAML under `graph:` to omit
+openings narrower than a circular footprint diameter. Default 0 measures every
+observed opening without assuming a robot size. CLI also accepts existing
+`robot.diameter` or twice `robot.radius` as a fallback graph setting.
+
+The RC Agent JSON retains its existing `chain_code` (largest external contour)
+and `passages: [{to_id, chain_code}]` shape. Each passage now describes the
+actual opening in metric world coordinates, not a centroid-to-centroid line.
+Additive fields `width_m`, `area_m2`, `perimeter_m` and
+`contours: [{is_hole, chain_code}]` expose the full geometry. Existing clients
+ignore unknown fields; displaying all rings over protobuf requires a compatible
+consumer schema extension.
 
 ## Dependencies
 
@@ -112,8 +153,18 @@ and creates visual previews of the computed zones.
 - `config/rules.yaml` — the zone-type hierarchy and prioritized classification
   rules. Available features include area `A`, aspect ratio `AR`, circularity
   `C`, neighbor count `N`, passage-width statistics `w_min` and `w_avg`, and
-  others. This file determines the semantic information used in PDDL and
-  visualization.
+  others. Oriented length/width `L`/`W` (metres), count of distinct
+  openings `D`, and portal-centre spread `S`/`T` along/across the major
+  rectangle axis and third-largest adjacent space ratio `B` distinguish
+  structural zone types without extra masks. Hall inference requires several
+  substantial adjacent zones; tiny fragments alone are not sufficient.
+  Passage width is not the room width; no observed opening cannot qualify
+  as a doorway. Default rules classify structural roles and leave ambiguous
+  rooms generic: kitchens, bedrooms, utilities, stairs and elevators are
+  not identifiable reliably from a 2D occupancy grid alone. Their type IDs
+  and manual annotations are retained. Named rule predicates are evaluated
+  as dependencies independent of priority; cycles are rejected on load.
+  This file determines the semantic information used in PDDL and visualization.
 - `ros2_node.cpp` exposes parameters that can be set using
   `ros2 run ... --ros-args -p <name>:=<value>`:
   - `map_topic`, `pddl_topic`, `segmentation_topic`;
@@ -406,20 +457,25 @@ compressed into constant/RLE intervals. The priority queue still compares
 the original per-pixel path clearance, depth, zone ID, and pixel index.
 A capacity overflow falls back to the exact 32-bit implementation. For the
 large-map label store, the indexed frontier uses a four-child heap with the
-same total priority order; normal-size maps retain the binary heap.
+same total priority order. Ordinary dense maps (at most 2^24 cells) use
+a monotone radix frontier with one indexed entry per pending pixel:
+the lossless 64-bit key orders path clearance and depth, while zone ID
+and pixel index resolve competing offers. Equal-key groups are finalized
+together only when every child must have a strictly lower priority.
+At extreme floating-point path lengths where that property is not guaranteed,
+the bucket uses the original canonical binary-heap tie order. No additional
+map-sized raster is needed. All radix buckets draw from a shared reusable
+block pool, rather than independently growing per-priority allocations.
+Larger dense maps retain the original heap.
 For benchmarking or deployment, set `MAPANNOTATOR_HYBRID_LABELS=1` to force
 the hybrid store or `MAPANNOTATOR_HYBRID_LABELS=0` to keep the contiguous path.
 
 For very large hybrid rasters (at least 128 Mi cells), a grouped frontier
-stores each clearance/depth priority once, with compact two-word pixel entries.
-The complete original offer order still resolves competing labels; a strict
-priority group is finalized before its lower-priority neighbours are offered.
-Extremely long floating-point plateaus retain the full original tie order in
-a local indexed heap. Pending indices use 32-bit group/offset handles when
-possible and widen losslessly by chunk when necessary. This avoids per-pixel
-heap sorting while retaining exactly the same clearance growth result.
-Smaller maps preserve the original queue. Use `MAPANNOTATOR_GROUPED_QUEUE=0`
-to disable or `=1` to force the grouped path on the hybrid store for testing.
+stores the exact clearance/depth key once per group and compact pixel entries.
+Canonical label/index offer order and the exceptional floating-point tie heap
+preserve the same segmentation. Smaller maps retain their current frontier.
+Set `MAPANNOTATOR_GROUPED_QUEUE=0` to disable or `=1` to force this queue on
+the hybrid store for controlled testing.
 
 Secondary splitting tests its seed components via bounded halo windows
 before materializing a large zone mask. In the standalone headless CLI,

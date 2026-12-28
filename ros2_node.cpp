@@ -29,6 +29,9 @@
 #include "mapgraph/typeregistry.h"
 #include "pddl/pddlgenerator.h"
 #include "map_processing.hpp"
+#include "map_pipeline.hpp"
+#include "mapgraph/observed_free.hpp"
+#include "mapgraph/agent_zone_info.hpp"
 #include "tracking/geometry.hpp"
 #include "tracking/enclosures.hpp"
 #include "tracking/snapshot.hpp"
@@ -38,29 +41,9 @@ using namespace std::placeholders;
 using mapping::ZoneGraph;
 using mapping::NodePtr;
 
-struct AgentZoneInfo
-{
-    std::uint32_t id{0};
-    std::uint32_t type_id{0};
-    std::string name;
-    std::string type;
-    cv::Point2d centroid;
-    std::array<std::uint8_t, 3> color{{0, 0, 0}}; // RGB
-    std::vector<cv::Point2d> chain_code;
-};
-
-static int normalizeChainMethod(int method)
-{
-    switch (method) {
-        case cv::CHAIN_APPROX_NONE:
-        case cv::CHAIN_APPROX_SIMPLE:
-        case cv::CHAIN_APPROX_TC89_L1:
-        case cv::CHAIN_APPROX_TC89_KCOS:
-            return method;
-        default:
-            return cv::CHAIN_APPROX_SIMPLE;
-    }
-}
+using mapping::agent_zones::AgentZoneInfo;
+using mapping::agent_zones::buildAgentZones;
+using mapping::agent_zones::serializeAgentZones;
 
 static int parseChainMethod(const std::string &method, rclcpp::Logger logger)
 {
@@ -80,136 +63,10 @@ static int parseChainMethod(const std::string &method, rclcpp::Logger logger)
     return cv::CHAIN_APPROX_SIMPLE;
 }
 
-static std::vector<cv::Point> extractLargestContour(const ZoneMask &zone, int chain_method)
-{
-    std::vector<std::vector<cv::Point>> contours;
-    const cv::Rect roi = zone.bounds();
-    if (roi.empty()) return {};
-    cv::findContours(zone.raster(roi), contours, cv::RETR_EXTERNAL, normalizeChainMethod(chain_method), roi.tl());
-    if (contours.empty())
-        return {};
-
-    double max_area = 0.0;
-    int max_idx = -1;
-    for (int i = 0; i < static_cast<int>(contours.size()); ++i) {
-        double area = std::fabs(cv::contourArea(contours[i]));
-        if (area > max_area) {
-            max_area = area;
-            max_idx = i;
-        }
-    }
-    if (max_idx < 0)
-        return {};
-    return contours[static_cast<std::size_t>(max_idx)];
-}
-
-static std::vector<cv::Point2d> contourToWorldPoints(const std::vector<cv::Point> &contour)
-{
-    std::vector<cv::Point2d> out;
-    if (contour.empty())
-        return out;
-
-    out.reserve(contour.size() + 1);
-    for (const auto &pt : contour)
-        out.push_back(pixelToWorld(pt, mapInfo));
-    out.push_back(pixelToWorld(contour.front(), mapInfo)); // close contour
-    return out;
-}
-
-static std::string escapeJson(const std::string &src)
-{
-    std::string out;
-    out.reserve(src.size());
-    for (char c : src) {
-        if (c == '\\' || c == '"')
-            out.push_back('\\');
-        out.push_back(c);
-    }
-    return out;
-}
-
-static std::string serializeAgentZones(const std::vector<AgentZoneInfo> &zones)
-{
-    std::ostringstream oss;
-    oss << std::fixed << std::setprecision(3);
-    oss << "{\"zones\":[";
-    for (std::size_t i = 0; i < zones.size(); ++i) {
-        const auto &z = zones[i];
-        oss << "{"
-            << "\"id\":" << z.id << ','
-            << "\"type_id\":" << z.type_id << ','
-            << "\"name\":\"" << escapeJson(z.name) << "\","
-            << "\"type\":\"" << escapeJson(z.type) << "\","
-            << "\"color\":{"
-            << "\"r\":" << static_cast<int>(z.color[0]) << ','
-            << "\"g\":" << static_cast<int>(z.color[1]) << ','
-            << "\"b\":" << static_cast<int>(z.color[2]) << "},"
-            << "\"centroid\":{\"x\":" << z.centroid.x << ",\"y\":" << z.centroid.y << "},"
-            << "\"chain_code\":[";
-        for (std::size_t j = 0; j < z.chain_code.size(); ++j) {
-            const auto &pt = z.chain_code[j];
-            oss << "{\"x\":" << pt.x << ",\"y\":" << pt.y << "}";
-            if (j + 1 < z.chain_code.size())
-                oss << ",";
-        }
-        oss << "],\"passages\":[]}";
-        if (i + 1 < zones.size())
-            oss << ",";
-    }
-    oss << "]}";
-    return oss.str();
-}
-
-static cv::Vec3b labelColor(int label)
-{
-    cv::RNG rng(static_cast<uint64_t>(label) * 9781u + 13579u);
-    return cv::Vec3b(rng.uniform(60, 255),
-                     rng.uniform(60, 255),
-                     rng.uniform(60, 255));
-}
-
-static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &zones,
-                                                  const mapping::ZoneGraph &graph,
-                                                  const PDDLGenerator &gen,
-                                                  int chain_method)
-{
-    std::unordered_map<int, AgentZoneInfo> by_id;
-
-    for (const auto &z : zones) {
-        auto contour = extractLargestContour(z, chain_method);
-        AgentZoneInfo info;
-        info.id = z.label;
-        if (!contour.empty())
-            info.chain_code = contourToWorldPoints(contour);
-        cv::Vec3b bgr = labelColor(z.label);
-        info.color = {bgr[2], bgr[1], bgr[0]};
-        by_id[info.id] = std::move(info);
-    }
-
-    for (const auto &node : graph.allNodes()) {
-        const int id = static_cast<int>(node->id());
-        auto &info = by_id[id]; // creates if missing
-        info.id = static_cast<std::uint32_t>(id);
-        info.type_id = static_cast<std::uint32_t>(node->type().id());
-        info.name = gen.zoneLabel(node);
-        info.type = node->type().path();
-        info.centroid = node->centroid();
-        cv::Vec3b bgr = labelColor(id);
-        info.color = {bgr[2], bgr[1], bgr[0]};
-    }
-
-    std::vector<AgentZoneInfo> out;
-    out.reserve(by_id.size());
-    for (auto &kv : by_id)
-        out.push_back(std::move(kv.second));
-    std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) { return a.id < b.id; });
-    return out;
-}
-
 static std::string generatePddlFromMap(cv::Mat1b raw,
                                        cv::Mat1b raw_unknown,
-                                       const SegmenterConfig &cfg,
-                                       const SegmentationParams &seg_params,
+                                       MapInfo mapInfo, const SegmenterConfig &cfg,
+                                       const SegmentationParams &seg_params, double graphMinPassageWidthM,
                                        const std::string &start_zone,
                                        const std::string &goal_zone,
                                        tracking::Snapshot* snapshot,
@@ -225,13 +82,10 @@ static std::string generatePddlFromMap(cv::Mat1b raw,
     cv::Mat1b raw8u = raw; // read-only alias until the source can be released
 
     cv::Mat aligned;
-    double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
-                                                       aligned,
-                                                       cfg.alignmentConfig);
-    if (aligned.empty())
-        aligned = raw8u; // read-only alias: no alignment was performed
+    double alignmentAngle = map_pipeline::alignInput(raw8u, cfg.alignmentConfig, aligned);
     // Full raw-raster frame; recoverEnclosures below works on the unrotated map.
     const auto sourceMap = mapInfo;
+    const mapping::ObservedFree observedRaw(raw8u,255);
 
     auto [rank, crop] = MapPreprocessing::generateDenoisedAlone(aligned,
                                                                 cfg.denoiseConfig,
@@ -294,22 +148,21 @@ static std::string generatePddlFromMap(cv::Mat1b raw,
             RCLCPP_INFO(rclcpp::get_logger("mapannotator"), "Zone %d removed by %s: %s",
                         r.label, r.filter.c_str(), r.why.c_str());
     }
-    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
-                                       {crop.left, crop.top, workSize.width, workSize.height});
-
-    if (snapshot && alignmentAngle == 0.0 && cfg.dilateConfig.kernelSize % 2 == 1 &&
-        tracking::recoverEnclosures(raw, unknown, mapInfo.resolution,
-                                    cfg.denoiseConfig.compInMinAreaM2, seg_params.seedClearancePx,
-                                    (cfg.dilateConfig.kernelSize/2)*cfg.dilateConfig.iterations,
-                                    binaryDilated, labels, zones)) {
-        crop = {};
-        mapInfo = sourceMap;
-    }
+    const bool recover = cfg.dilateConfig.kernelSize % 2 == 1;
+    const int erosion = snapshot && alignmentAngle == 0.0 && recover
+        ? (cfg.dilateConfig.kernelSize/2)*cfg.dilateConfig.iterations : 0;
+    mapInfo = map_pipeline::finalizeZoneGeometry(
+        sourceMap, alignmentAngle, workSize, crop, raw,
+        [&]() -> const cv::Mat1b& { return unknown; },
+        binaryDilated, labels, zones, snapshot != nullptr,
+        cfg.denoiseConfig.compInMinAreaM2, seg_params.seedClearancePx,
+        erosion, recover);
     if (snapshot)
         tracking::relabel(snapshot->tracker, mapInfo, binaryDilated, zones, labels);
 
     ZoneGraph graph;
-    buildGraph(graph, zones, mapInfo, labels.centroids,
+    const mapping::ObservedView observed(observedRaw, alignmentAngle, {crop.left,crop.top});
+    buildGraph(graph, zones, mapInfo, labels.centroids, observed, graphMinPassageWidthM,
                snapshot ? &snapshot->tracker : nullptr, graphFiles);
 
     if (vis_out) {
@@ -324,10 +177,8 @@ static std::string generatePddlFromMap(cv::Mat1b raw,
             imageBuffer->resize(static_cast<size_t>(width) * height * 3);
             vis = cv::Mat(height, width, CV_8UC3, imageBuffer->data());
         }
-        renderZonesOverlayInto(zones, baseImage, crop, vis, 0.65);
-        mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
-        unknown_preview::restore(vis, raw_unknown, alignmentAngle,
-                                 {crop.left, crop.top, vis.cols, vis.rows});
+        map_pipeline::renderAnnotatedOverlay(zones, graph, mapInfo, baseImage,
+                                             raw_unknown, alignmentAngle, crop, vis);
         *vis_out = std::move(vis);
 
     }
@@ -335,7 +186,7 @@ static std::string generatePddlFromMap(cv::Mat1b raw,
     PDDLGenerator gen(graph, snapshot != nullptr);
 
     if (agent_zones_out) {
-        *agent_zones_out = buildAgentZones(zones, graph, gen, chain_method);
+        *agent_zones_out = buildAgentZones(zones, graph, gen, mapInfo, chain_method);
         if (snapshot) {
             for (auto& zone : *agent_zones_out) {
                 const auto& name = snapshot->tracker.tracks.at(zone.id).name;
@@ -432,6 +283,10 @@ public:
                              this->get_logger());
         seed_clearance_m_ =
             this->declare_parameter("segmentation.seed_clearance_m", 0.0);
+
+        graph_min_passage_width_m_ = this->declare_parameter("graph.min_passage_width_m", 0.0);
+        if (!std::isfinite(graph_min_passage_width_m_) || graph_min_passage_width_m_ < 0.)
+            throw std::invalid_argument("invalid graph.min_passage_width_m");
 
         start_zone_ = this->declare_parameter("start_zone", std::string("ROBOT_CUR_ZONE"));
         goal_zone_  = this->declare_parameter("goal_zone", std::string("ROBOT_GOAL_ZONE"));
@@ -530,6 +385,7 @@ private:
             }
         }
 
+        MapInfo mapInfo{};
         mapInfo.resolution = msg->info.resolution;
         mapInfo.originX = msg->info.origin.position.x;
         mapInfo.originY = msg->info.origin.position.y;
@@ -552,8 +408,8 @@ private:
         std::string pddl;
         try {
             auto candidate = state_;
-            pddl = generatePddlFromMap(std::move(map), std::move(unknown), config_,
-                                              seg_params_,
+            pddl = generatePddlFromMap(std::move(map), std::move(unknown), mapInfo, config_,
+                                              seg_params_, graph_min_passage_width_m_,
                                               start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, overlay_ ? &vis : nullptr,
                                               &agent_zones,
                                               chain_approx_method_, &zone_filters_, graph_files_, overlay_ ? &img_msg.data : nullptr, std::move(source));
@@ -668,6 +524,7 @@ private:
     std::string start_zone_;
     std::string goal_zone_;
     double seed_clearance_m_{0.0};
+    double graph_min_passage_width_m_{0.0};
     int chain_approx_method_{cv::CHAIN_APPROX_SIMPLE};
     bool graph_files_{false};
     bool overlay_{false};

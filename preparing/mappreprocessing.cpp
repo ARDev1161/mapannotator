@@ -12,34 +12,6 @@
 #include <cmath>
 #include <queue>
 
-// Функция находит корректировку ориентации карты по контурам.
-// Если изображение имеет тип CV_32F (значения [0,1]), оно преобразуется в CV_8U.
-cv::RotatedRect MapPreprocessing::findMapOrientationAdjustment(const cv::Mat& im, double& angle) {
-    cv::Mat im8;
-    if (im.type() == CV_32F) {
-        im.convertTo(im8, CV_8U, 255.0);
-    } else {
-        im8 = im;
-    }
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(im8, contours, cv::RETR_LIST, cv::CHAIN_APPROX_SIMPLE);
-
-    // Если контуров меньше двух, возвращаем пустой прямоугольник и угол 0.
-    if (contours.size() < 2) {
-        angle = 0.0;
-        return cv::RotatedRect();
-    }
-    // Сортируем контуры по площади.
-    std::sort(contours.begin(), contours.end(),
-              [](const std::vector<cv::Point>& a, const std::vector<cv::Point>& b) {
-                  return cv::contourArea(a) < cv::contourArea(b);
-              });
-    // Выбираем предпоследний контур (второй по величине).
-    cv::RotatedRect rect = cv::minAreaRect(contours[contours.size() - 2]);
-    angle = rect.angle;
-    return rect;
-}
-
 // Поворачивает изображение на заданный угол.
 // Фоновое значение берётся из первого пикселя исходного изображения.
 cv::Mat MapPreprocessing::rotateImage(const cv::Mat& image, double angle) {
@@ -70,26 +42,6 @@ cv::Mat MapPreprocessing::rotateImage(const cv::Mat& image, double angle) {
         return resultFloat;
     }
     return result;
-}
-
-// Отрисовывает ограничивающий прямоугольник (bounding box) на изображении.
-cv::Mat MapPreprocessing::drawBB(const cv::Mat& im, const cv::RotatedRect& rect, const cv::Scalar& color) {
-    cv::Mat output;
-    if (im.channels() == 1)
-        cv::cvtColor(im, output, cv::COLOR_GRAY2BGR);
-    else
-        output = im.clone();
-
-    cv::Point2f vertices[4];
-    rect.points(vertices);
-    std::vector<cv::Point> pts;
-    for (int i = 0; i < 4; ++i)
-        pts.push_back(vertices[i]);
-
-    const cv::Point* pts_array = pts.data();
-    int npts = 4;
-    cv::polylines(output, &pts_array, &npts, 1, true, color, 2);
-    return output;
 }
 
 // Рисует линию на изображении.

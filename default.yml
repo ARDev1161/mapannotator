@@ -14,3 +14,9 @@
 # diagnostics:
 #   graph_files: true
 #   overlay: false  # skip the color image in large-map/batch runs
+
+# Independent graph-only minimum circular crossing diameter in metres.
+# 0.0 measures all observed openings without assuming a robot size.
+# Existing robot.diameter or 2 * robot.radius is used if this key is omitted.
+# graph:
+#   min_passage_width_m: 0.40

@@ -30,8 +30,11 @@ def instrument(source):
         ids << zones[i].label << " " << local[i] << "\n";
     ids.close();
     cv::Mat1w full = cv::Mat1w::zeros(aligned.size());
-    cv::Mat1w roi = full(cv::Rect(cropInfo.left,cropInfo.top,segmentation.cols,segmentation.rows));
-    segmentation.convertTo(roi, CV_16U);
+    cv::Mat1w roi = full(cv::Rect(cropInfo.left,cropInfo.top,rank.cols,rank.rows));
+    for (const auto &z : zones) {
+        CV_Assert(z.label > 0 && z.label < 65536);
+        z.paint(roi, static_cast<uint16_t>(z.label));
+    }
     cv::Mat restored;
     auto matrix = cv::getRotationMatrix2D(cv::Point2f(raw.cols/2.f,raw.rows/2.f),alignmentAngle,1.);
     cv::warpAffine(full, restored, matrix, raw.size(), cv::INTER_NEAREST|cv::WARP_INVERSE_MAP);

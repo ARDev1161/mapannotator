@@ -2,8 +2,11 @@ name: Zone identity corpus
 on:
   workflow_dispatch:
   push:
-    branches: [feat/stable-zone-identities]
-    paths: [tests/tracking_corpus.py, .github/workflows/tracking-corpus.yml, 'tracking/**']
+    branches: [main, dev, feat/stable-zone-identities]
+    paths: [tests/tracking_corpus.py, .github/workflows/tracking-corpus.yml, 'tracking/**', 'segmentation/**', 'preparing/**', 'mapgraph/**', 'zone_filters/**', 'pddl/**', '*.cpp', '*.hpp', CMakeLists.txt]
+  pull_request:
+    branches: [main, dev]
+    paths: [tests/tracking_corpus.py, .github/workflows/tracking-corpus.yml, 'tracking/**', 'segmentation/**', 'preparing/**', 'mapgraph/**', 'zone_filters/**', 'pddl/**', '*.cpp', '*.hpp', CMakeLists.txt]
 permissions:
   contents: read
 jobs:

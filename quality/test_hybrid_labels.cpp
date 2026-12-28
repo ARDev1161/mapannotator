@@ -20,6 +20,15 @@ static void compare(const cv::Mat1b& area,const cv::Mat1s& seed,const cv::Mat1f&
         std::fill(reconstructed.ptr<short>(y)+a,reconstructed.ptr<short>(y)+b,l);
     });
     CV_Assert(cv::norm(dense,reconstructed,cv::NORM_INF)==0);
+    HybridLabelGrid grouped(area);
+    for(int y=0;y<seed.rows;++y)for(int x=0;x<seed.cols;){
+        short v=seed(y,x);int a=x++;while(x<seed.cols&&seed(y,x)==v)++x;
+        if(v)grouped.fill(y*seed.cols+a,x-a,v);
+    }
+    clearance_growth::growGroupedHybrid(grouped,area,dist);
+    grouped.finishGrowth();
+    for(int y=0;y<seed.rows;++y)for(int x=0;x<seed.cols;++x)
+        CV_Assert(grouped.get(y*seed.cols+x)==dense(y,x));
     PackedArea packed(area);
     HybridLabelGridFor<PackedArea> compact(packed);
     for(int y=0;y<seed.rows;++y)for(int x=0;x<seed.cols;){

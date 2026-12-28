@@ -1,9 +1,9 @@
 name: Room segmentation quality
 on:
   push:
-    branches: [dev, fix/map-preview-unknown, fix/map-aligned-coordinates, fix/observed-single-room, fix/observed-disconnected-rooms, fix/empty-zone-snapshot]
+    branches: [main, dev, fix/map-preview-unknown, fix/map-aligned-coordinates, fix/observed-single-room, fix/observed-disconnected-rooms, fix/empty-zone-snapshot]
   pull_request:
-    branches: [dev]
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       strict_rooms:
@@ -59,7 +59,9 @@ jobs:
             cmake --build "$RUNNER_TEMP/build-$side/bin" -j2
           }
           build HEAD candidate
-          if [[ "${GITHUB_REF_NAME}" == fix/map-* || "${GITHUB_HEAD_REF:-}" == fix/map-* ]] ||
+          if [[ "${GITHUB_HEAD_REF:-}" == fix/rle-metric-graph || "${GITHUB_HEAD_REF:-}" == feat/geometric-zone-classification || "${GITHUB_HEAD_REF:-}" == perf/grouped-frontier ]]; then
+            build "${{ github.event.pull_request.base.sha }}" reference
+          elif [[ "${GITHUB_REF_NAME}" == fix/map-* || "${GITHUB_HEAD_REF:-}" == fix/map-* ]] ||
              git diff --quiet "$REFERENCE_SHA" HEAD -- . ':!quality' ':!.github/workflows/segmentation-quality.yml'; then
             build "$REFERENCE_SHA" reference
           fi
@@ -103,6 +105,14 @@ jobs:
           fi
           [[ "$STRICT_ROOMS" != true ]] || args+=(--strict-rooms)
           python3 quality/room_gate.py results "${args[@]}"
+          if [[ "$SUITE" == synthetic ]]; then
+            type_args=()
+            if [[ -d baseline && "${GITHUB_HEAD_REF:-}" == feat/geometric-zone-classification ]]; then
+              python3 quality/zone_type_metrics.py --dataset dataset/synthetic --results baseline --out results/zone_types_baseline.json
+              type_args+=(--baseline results/zone_types_baseline.json)
+            fi
+            python3 quality/zone_type_metrics.py --dataset dataset/synthetic --results results --out results/zone_types.json "${type_args[@]}"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

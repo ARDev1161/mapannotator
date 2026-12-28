@@ -13,15 +13,6 @@
 class MapPreprocessing {
 public:
     /**
-     * @brief Find orientation adjustment by analysing map boundaries.
-     *
-     * @param im     Input image (8U or 32F).
-     * @param angle  Output detected angle in degrees.
-     * @return       Bounding rotated rectangle of the detected wall contour.
-     */
-    static cv::RotatedRect findMapOrientationAdjustment(const cv::Mat& im, double& angle);
-
-    /**
      * @brief Rotate image by a given angle.
      *
      * @param image  Source image.
@@ -29,16 +20,6 @@ public:
      * @return       Rotated image with preserved background colour.
      */
     static cv::Mat rotateImage(const cv::Mat& image, double angle);
-
-    /**
-     * @brief Draw bounding box on the image.
-     *
-     * @param im     Source grayscale/BGR image.
-     * @param rect   Rotated rectangle to render.
-     * @param color  Box colour (BGR).
-     * @return       Image with the box overlay.
-     */
-    static cv::Mat drawBB(const cv::Mat& im, const cv::RotatedRect& rect, const cv::Scalar& color = cv::Scalar(0, 0, 255));
 
     /**
      * @brief Draw a line on the image.
@@ -111,15 +92,6 @@ public:
      * Remove grey regions that are not connected with black pixels.
      */
     static cv::Mat removeGrayIslands(const cv::Mat& src, int connectivity = 8);
-
-    /**
-     * Remove small obstacle components from a binary map.
-     *
-     * @param src            Binary map (obstacles are black by default).
-     * @param maxDiameterPx  Remove components with area <= area of this diameter.
-     * @param isInverted     If true, obstacles are white and free space is black.
-     */
-    static cv::Mat removeSmallBlackObjects(const cv::Mat& src, double maxDiameterPx, bool isInverted = false);
 
     /**
      * @brief Align map and return applied rotation.

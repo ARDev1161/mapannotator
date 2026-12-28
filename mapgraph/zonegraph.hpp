@@ -54,6 +54,7 @@ struct Passage
 {
     WeakNodePtr          neighbour;  ///< target zone (weak to break cycles)
     std::vector<double>  widths_m;   ///< one zone may have multiple doorway widths
+    std::vector<std::vector<cv::Point2d>> chain_codes; ///< opening geometry, same order as widths_m
 };
 
 /* ---------- node interface ------------------------------------------------ */
@@ -129,11 +130,16 @@ public:
     const std::vector<std::vector<cv::Point2d>>& contours()   const noexcept override { return contours_; }
 
     /* internal for ZoneGraph */
-    void addPassage(const NodePtr& neighbour, double width_m);
+    void addPassage(const NodePtr& neighbour, double width_m,
+                    const std::vector<cv::Point2d>& chain_code = {});
     void removePassageTo(const NodePtr& neighbour, double width_m);
 
     /* меняем тип после классификации */
     void setType(ZoneType t) noexcept { type_ = t; }
+    void setAspectRatio(double ratio) noexcept { aspect_ratio_ = ratio; }
+    void setOrientedDimensions(double length,double width,cv::Point2d axis) noexcept {
+        length_m_=length; width_m_=width; major_axis_=axis;
+    }
 
     /* упаковываем все числовые признаки в одну структуру */
     ZoneFeatures features() const noexcept;
@@ -145,6 +151,9 @@ private:
     cv::Point2d                              centroid_{};   ///< centroid in map coordinates
     std::vector<std::vector<cv::Point2d>>    contours_;     ///< polygonal contours
     std::optional<AABB>                      bbox_;         ///< optional bounding box
+    std::optional<double>                    aspect_ratio_; ///< measured oriented aspect ratio
+    double length_m_=0., width_m_=0.;
+    cv::Point2d major_axis_{1.,0.};
     std::string                              label_;        ///< custom textual label
     std::vector<Passage>                     passages_;     ///< connections to neighbours
 };
@@ -168,6 +177,8 @@ public:
     bool    removeNode(ZoneId id) override;
 
     bool    connectZones   (ZoneId a, ZoneId b, double width_m) override;
+    bool    connectZones   (ZoneId a, ZoneId b, double width_m,
+                            const std::vector<cv::Point2d>& chain_code);
     bool    disconnectZones(ZoneId a, ZoneId b, double width_m) override;
 
     NodePtr                 getNode(ZoneId id) const override;

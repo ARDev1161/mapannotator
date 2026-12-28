@@ -72,3 +72,15 @@ alignment stage. For comparison, run both builds on the same host against
 the same fixture, without overlapping benchmark runs; `--repeats 1` on
 generation creates a smaller smoke fixture. The process is limited to
 5 GiB address space and 240 CPU seconds by default (configurable).
+
+
+### Structural type accuracy
+The authored synthetic fixtures have independently specified major types
+in their metadata. Use `python3 quality/zone_type_metrics.py --dataset
+dataset/synthetic --results results --out results/zone_types.json` after
+the instrumented quality run. Unique matches must have IoU > 0.5. Report
+matched accuracy, unmatched references and end-to-end accuracy separately.
+The IPA room-instance references are not function-labelled; they remain
+segmentation regression tests, not kitchen/bedroom classification evidence.
+Specific geometry classes, ambiguous rooms, rotated frames and rule
+dependencies are additionally checked by `test_geometric_zone_types`.

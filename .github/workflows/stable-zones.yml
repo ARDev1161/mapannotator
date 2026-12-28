@@ -1,9 +1,10 @@
 name: Stable zone identities
 on:
   push:
-    branches: [feat/stable-zone-identities]
+    branches: [main, dev, feat/stable-zone-identities]
   pull_request:
-    paths: ['tracking/**', 'tests/*tracking*', 'tests/tracker_test.cpp', 'ros2_node.cpp', 'main.cpp', 'map_processing.cpp', 'segmentation/**', 'preparing/**', 'quality/**', 'CMakeLists.txt', 'pddl/**', '.github/workflows/stable-zones.yml']
+    branches: [main, dev, feat/stable-zone-identities]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -26,6 +27,21 @@ jobs:
           g++ -std=c++17 -O2 tracking/tracker.cpp tests/tracking_stress.cpp -o build/tracking_stress
           build/tracking_stress
           ROS_DOMAIN_ID=63 python3 quality/check_ros_memory.py build/mapannotator_ros2
+      - name: Check out the exact base revision for refactors
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'refactor/')
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: refactor-baseline
+          persist-credentials: false
+      - name: Compare actual ROS outputs with the base commit for refactors
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'refactor/')
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cmake -S "$GITHUB_WORKSPACE/refactor-baseline" -B "$RUNNER_TEMP/base-build" -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/base-build" --target mapannotator_ros2 --parallel 2
+          ROS_DOMAIN_ID=63 python3 quality/check_ros_memory.py build/mapannotator_ros2 "$RUNNER_TEMP/base-build/mapannotator_ros2"
   native-arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25

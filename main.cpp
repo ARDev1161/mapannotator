@@ -19,6 +19,8 @@
 #include "config.hpp"
 #include "utils.hpp"
 #include "map_processing.hpp"
+#include "map_pipeline.hpp"
+#include "mapgraph/observed_free.hpp"
 #include "tracking/geometry.hpp"
 #include "tracking/enclosures.hpp"
 #include "tracking/snapshot.hpp"
@@ -46,6 +48,7 @@ int main(int argc, char** argv) try
 
     double seedClearanceMeters = 0.0;
     double seedClearancePx = 0.0;
+    double graphMinPassageWidthM = 0.0;
 
     // Загружаем YAML-конфигурацию
     YAML::Node config;
@@ -101,6 +104,15 @@ int main(int argc, char** argv) try
         else if (robotNode["diameter"])
             seedClearanceMeters = 0.5 * robotNode["diameter"].as<double>();
     }
+
+    if (const auto g=config["graph"]; g && g["min_passage_width_m"])
+        graphMinPassageWidthM = g["min_passage_width_m"].as<double>();
+    else if (const auto robot=config["robot"]; robot) {
+        if (robot["diameter"]) graphMinPassageWidthM=robot["diameter"].as<double>();
+        else if (robot["radius"]) graphMinPassageWidthM=2.*robot["radius"].as<double>();
+    }
+    if (!std::isfinite(graphMinPassageWidthM) || graphMinPassageWidthM < 0.)
+        throw std::invalid_argument("invalid graph.min_passage_width_m");
 
     // Определяем имя map.yaml: то же, что и pgmFile, только с расширением .yaml
     std::string mapYamlFile = pgmFile.substr(0, pgmFile.find_last_of('.')) + ".yaml";
@@ -161,6 +173,7 @@ int main(int argc, char** argv) try
     showMatDebug("Raw Map", raw);
 
     // Заполнение структуры MapInfo
+    MapInfo mapInfo{};
     mapInfo.resolution = resolution;
     mapInfo.originX = map_origin[0];
     mapInfo.originY = map_origin[1];
@@ -177,14 +190,13 @@ int main(int argc, char** argv) try
     // выравнивание карты(поворот)
     cv::Mat aligned;
     if (std::getenv("MAPANNOTATOR_NO_ALIGN")) segmenterConfig.alignmentConfig.enable = false;
-    double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
-                                                       aligned,
-                                                       segmenterConfig.alignmentConfig);
+    double alignmentAngle = map_pipeline::alignInput(raw8u,
+                                                       segmenterConfig.alignmentConfig,
+                                                       aligned);
     // Full raw-raster frame; recoverEnclosures below works on the unrotated map.
     const auto sourceMap = mapInfo;
+    const mapping::ObservedFree observedRaw(cv::Mat1b(raw8u),250);
 
-    if (aligned.empty())
-        aligned = raw8u; // read-only alias: no alignment was performed
     showMatDebug("aligned Map", aligned);
 
     // Этап денойзинга
@@ -294,33 +306,27 @@ int main(int argc, char** argv) try
         for (const auto& r : zoneFilters.apply(zones, labels, ctx))
             std::cout << "[info] zone " << r.label << " removed by " << r.filter << ": " << r.why << std::endl;
     }
-    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
-                                       {cropInfo.left, cropInfo.top, segmentationSize.width, segmentationSize.height});
+    mapInfo = map_pipeline::finalizeZoneGeometry(
+        sourceMap, alignmentAngle, segmentationSize, cropInfo, raw,
+        [&]() -> cv::Mat1b { return (raw > 65) & (raw < 250); },
+        rank, labels, zones, snapshot != nullptr,
+        segmenterConfig.denoiseConfig.compInMinAreaM2, seedClearancePx, 0, true);
 
-    if (snapshot && alignmentAngle == 0.0 &&
-        tracking::recoverEnclosures(raw, (raw > 65) & (raw < 250), mapInfo.resolution,
-                                    segmenterConfig.denoiseConfig.compInMinAreaM2,
-                                    seedClearancePx, 0, rank, labels, zones)) {
-        cropInfo = {};
-        mapInfo = sourceMap;
-    }
-
-    // Устойчивые идентификаторы зон
     if (snapshot)
         tracking::relabel(snapshot->tracker, mapInfo, rank, zones, labels);
 
     // Генерация графа связности зон
     ZoneGraph graph;
-    buildGraph(graph, zones, mapInfo, labels.centroids,
+    const mapping::ObservedView observed(observedRaw, alignmentAngle, {cropInfo.left,cropInfo.top});
+    buildGraph(graph, zones, mapInfo, labels.centroids, observed, graphMinPassageWidthM,
                snapshot ? &snapshot->tracker : nullptr, graphFiles);
 
     if (overlay) {
         if (unknown.empty()) unknown = unknown_preview::pgmMask(raw8u);
         // Отрисовка графа связности поверх кадрированного/выравненного изображения
-        cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
-        mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
-        unknown_preview::restore(vis, unknown, alignmentAngle,
-                                 {cropInfo.left, cropInfo.top, vis.cols, vis.rows});
+        cv::Mat vis;
+        map_pipeline::renderAnnotatedOverlay(zones, graph, mapInfo, aligned,
+                                             unknown, alignmentAngle, cropInfo, vis);
 
         cv::imwrite("segmentation_overlay.png", vis);
         if(!isHeadlessMode())

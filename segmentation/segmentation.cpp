@@ -110,67 +110,6 @@ Segmentation::CropInfo Segmentation::cropSingleInfo(const cv::Mat& map, int padd
     return info;
 }
 
-// Вычисляет информацию для пакетного кадрирования двух карт.
-Segmentation::CropInfo Segmentation::cropBundleInfo(const cv::Mat& rankMap, const cv::Mat& trackMap) {
-    if (rankMap.size() != trackMap.size()) {
-        throw std::runtime_error("The two maps must be the same size.");
-    }
-    int width = rankMap.cols;
-    int height = rankMap.rows;
-    cv::Rect r1 = findBB(rankMap);
-    cv::Rect r2 = findBB(trackMap);
-    int x1 = r1.x;
-    int y1 = r1.y;
-    int x2 = r1.x + r1.width;
-    int y2 = r1.y + r1.height;
-    int a1 = r2.x;
-    int b1 = r2.y;
-    int a2 = r2.x + r2.width;
-    int b2 = r2.y + r2.height;
-    CropInfo info;
-    info.left = std::min(x1, a1);
-    info.top = std::min(y1, b1);
-    info.right = width - std::max(x2, a2);
-    info.bottom = height - std::max(y2, b2);
-    return info;
-}
-
-// Кадрирование изображения по заданной информации.
-cv::Mat Segmentation::cropBackground(const cv::Mat& map, const CropInfo& info) {
-    int newWidth = map.cols - info.left - info.right;
-    int newHeight = map.rows - info.top - info.bottom;
-    cv::Rect roi(info.left, info.top, newWidth, newHeight);
-    return map(roi).clone();
-}
-
-// Восстанавливает исходный размер изображения, добавляя фон.
-cv::Mat Segmentation::uncropBackground(const cv::Mat& map, const CropInfo& info, const cv::Scalar& background) {
-    int newWidth = info.left + map.cols + info.right;
-    int newHeight = info.top + map.rows + info.bottom;
-    cv::Mat uncropped(newHeight, newWidth, map.type(), background);
-    cv::Rect roi(info.left, info.top, map.cols, map.rows);
-    map.copyTo(uncropped(roi));
-    return uncropped;
-}
-
-// Заменяет пиксели с заданным ярлыком границы на 255.
-// Если border_label == -1, определяется максимальное значение в изображении.
-cv::Mat Segmentation::remapBorder(const cv::Mat& map, int border_label) {
-    cv::Mat res = map.clone();
-    if (border_label == -1) {
-        double minVal, maxVal;
-        cv::minMaxLoc(map, &minVal, &maxVal);
-        border_label = static_cast<int>(maxVal);
-    }
-    for (int y = 0; y < res.rows; y++) {
-        for (int x = 0; x < res.cols; x++) {
-            if (res.at<uchar>(y, x) == border_label)
-                res.at<uchar>(y, x) = 255;
-        }
-    }
-    return res;
-}
-
 // Удаляет небольшие связные компоненты из бинарного изображения.
 cv::Mat Segmentation::removeSmallConnectedComponents(const cv::Mat& src, const std::string& method,
                                                        int min_size, int connectivity, bool debug) {

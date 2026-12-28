@@ -44,7 +44,7 @@ def fixture(large, unknown_rim=False):
     return msg
 
 
-def run(node, binary, msg, mode, tag):
+def run(node, binary, msg, mode, tag, tracking=False, min_width=0.0):
     prefix = '/memtest_' + tag
     latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                          reliability=ReliabilityPolicy.RELIABLE)
@@ -62,6 +62,11 @@ def run(node, binary, msg, mode, tag):
                 '-p', 'rc_agent_topic:='+prefix+'/zones',
                 '-p', 'segmentation_topic:='+prefix+'/image',
                 '-p', 'min_period_s:=0.0', '-p', 'diagnostics.overlay:='+str(mode).lower()]
+        if min_width:
+            args += ['-p', 'graph.min_passage_width_m:='+str(min_width)]
+        if tracking:
+            args += ['-p', 'tracking.enabled:=true', '-p', 'tracking.map_id:=parity',
+                     '-p', 'tracking.path:=zones.json']
         proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=log)
         try:
             deadline = time.monotonic()+60
@@ -86,7 +91,9 @@ def run(node, binary, msg, mode, tag):
                 assert values['image'].encoding=='rgb8' and values['image'].header.frame_id=='map'
             else:
                 assert node.count_publishers(prefix+'/image')==0, 'unexpected diagnostic image publisher'
-            return values['pddl'], values['zones']
+            image = values.get('image')
+            image_bytes = None if image is None else (image.width, image.height, image.step, bytes(image.data))
+            return values['pddl'], values['zones'], image_bytes
         except BaseException:
             log.seek(0)
             print(log.read().decode(errors='replace'), file=sys.stderr)
@@ -104,14 +111,46 @@ def run(node, binary, msg, mode, tag):
 
 def main():
     binary = Path(sys.argv[1]).resolve()
+    baseline = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
     os.environ['MAPANNOTATOR_RULES_PATH'] = str(Path(__file__).resolve().parent.parent/'config/rules.yaml')
     rclpy.init()
     node = rclpy.create_node('mapannotator_memory_test')
     try:
-        for i, msg in enumerate((fixture(False), fixture(False, True), fixture(True))):
-            on = run(node, binary, msg, True, f'case{i}_on')
-            off = run(node, binary, msg, False, f'case{i}_off')
-            assert on==off, f'case {i}: PDDL or semantic JSON changed'
+        cases = [(fixture(False), False), (fixture(False, True), False), (fixture(True), False)]
+        if baseline:
+            # Exercise explicit nonzero metadata and the tracking-only path.
+            moved = fixture(False)
+            moved.info.origin.position.x = 1.25
+            moved.info.origin.position.y = -3.5
+            moved.info.origin.orientation.z = 0.2
+            moved.info.origin.orientation.w = (1.0 - 0.2**2)**0.5
+            cases.append((moved, True))
+        for i, (msg, tracking) in enumerate(cases):
+            on = run(node, binary, msg, True, f'case{i}_on', tracking)
+            off = run(node, binary, msg, False, f'case{i}_off', tracking)
+            assert on[:2] == off[:2], f'case {i}: PDDL or semantic JSON changed'
+            zones = json.loads(on[1])['zones']
+            ids = {z['id'] for z in zones}
+            for z in zones:
+                assert z['area_m2'] > 0 and z['perimeter_m'] > 0
+                assert z['contours'] and any(not c['is_hole'] for c in z['contours'])
+                for passage in z['passages']:
+                    assert passage['to_id'] in ids and passage['to_id'] != z['id']
+                    assert passage['width_m'] > 0 and len(passage['chain_code']) >= 2
+            if i == 2:
+                assert any(z['passages'] for z in zones), 'expected an observed opening in large fixture'
+                # The middle wall has a 24-cell (1.20 m) opening. Test
+                # the graph-only diameter parameter through the real ROS API.
+                _, narrow_json, _ = run(node, binary, msg, False, 'width_gate', min_width=1.30)
+                narrow_zones = json.loads(narrow_json)['zones']
+                assert {z['id'] for z in narrow_zones} == ids
+                assert not any(z['passages'] for z in narrow_zones), 'narrow portal was retained'
+
+
+            if baseline:
+                base_on = run(node, baseline, msg, True, f'case{i}_base_on', tracking)
+                base_off = run(node, baseline, msg, False, f'case{i}_base_off', tracking)
+                assert on == base_on and off == base_off, f'case {i}: refactor changed ROS output'
             print(f'case {i}: PDDL and semantic zones identical, overlay optional', flush=True)
     finally:
         node.destroy_node()

@@ -57,89 +57,50 @@ types:
     id: 0
     color: [240,240,240]
 
-# ─────────── rule set ─────────────────────────────────────────────────
+# Structural types only: geometry cannot distinguish a kitchen from a bedroom.
+# Specific functional room types remain registered for manual annotation and
+# later object evidence. L/W are oriented dimensions (metres); D counts
+# physical openings; S/T describe normalized spread of opening centres.
+# B measures the third-largest adjacent zone relative to this zone, preventing
+# tiny furniture fragments from making a room look like a circulation hub.
 rules:
-  #──── Passage ────────────────────────────────────────────────────────
+  - name: DoorAreaRule
+    priority: 110
+    type: "Passage.DoorArea"
+    expr: "N == 2 and D >= 2 and A <= 4 and L <= 2.5 and W <= 1.8 and max(S,T) >= 0.6"
+
+  - name: NarrowConnectorRule
+    priority: 105
+    type: "Passage.NarrowConnector"
+    expr: "N >= 2 and D >= 2 and W > 0 and W <= 1.25 and L >= 2 and AR >= 1.5 and S >= 0.45"
+
   - name: CorridorRule
     priority: 100
     type: "Passage.Corridor"
-    expr:  "AR >= 3 and C < 0.25 and N >= 2"
-
-  - name: NarrowConnectorRule
-    priority: 95
-    type: "Passage.NarrowConnector"
-    expr:  "CorridorRule and w_avg < 2"
-
-  - name: DoorAreaRule
-    priority: 90
-    type: "Passage.DoorArea"
-    expr:  "A <= 4 and N <= 2 and w_min <= 1.2"
+    expr: "L >= 3.5 and W > 0 and W <= 3.5 and AR >= 2.5 and ((N >= 2 and D >= 2 and (S >= 0.3 or N >= 3)) or (N == 1 and D == 1 and L >= 6 and AR >= 4 and w_avg >= 0.7*W))"
 
   - name: PassageGeneric
-    priority: 80
+    priority: 90
     type: "Passage"
-    expr:  "AR >= 2"           # any elongated zone not covered by the earlier rules
+    expr: "N >= 2 and D >= 2 and W > 0 and W <= 1.8 and L >= 2.5 and max(S,T) >= 0.45"
 
-  #──── Room ───────────────────────────────────────────────────────────
-  - name: LivingSpaceRule
+  - name: HallRule
+    priority: 80
+    type: "OpenSpace.HallVestibule"
+    expr: "A >= 20 and W >= 3.5 and N >= 3 and D >= 3 and max(S,T) >= 0.55 and B >= 0.5"
+
+  - name: OpenGeneric
     priority: 70
-    type: "Room.LivingSpaceBedroomOffice"
-    expr: "A >= 10 and A <= 60 and C >= 0.5 and N <= 3"
+    type: "OpenSpace"
+    expr: "A >= 100 and W >= 5"
 
-  - name: StorageRule
-    priority: 65
-    type: "Room.StorageUtility"
-    expr: "A < 10 and N <= 1"
-
-  - name: SanitaryRule
-    priority: 60
-    type: "Room.Sanitary"
-    expr: "A >= 2 and A <= 8 and N <= 2"
-
-  - name: KitchenetteRule
-    priority: 55
-    type: "Room.Kitchenette"
-    expr: "A >= 4 and A <= 12 and C <= 0.75 and N <= 3"
-
+  # Do not infer storage, sanitary, kitchen, stair or elevator use from size.
   - name: RoomGeneric
     priority: 50
     type: "Room"
-    expr: "A > 8 and AR < 2"
+    expr: "A > 0"
 
-  #──── Open space ─────────────────────────────────────────────────────
-  - name: HallRule
-    priority: 45
-    type: "OpenSpace.HallVestibule"
-    expr: "A >= 20 and A <= 100 and N >= 3"
-
-  - name: AtriumRule
-    priority: 40
-    type: "OpenSpace.AtriumLobby"
-    expr: "A > 100 and N >= 4"
-
-  - name: OpenGeneric
-    priority: 35
-    type: "OpenSpace"
-    expr: "A >= 20 and N >= 3"
-
-  #──── Transitional ───────────────────────────────────────────────────
-  - name: StaircaseRule
-    priority: 30
-    type: "Transitional.Staircase"
-    expr: "A <= 50 and AR >= 1.5 and AR <= 3 and N >= 2"
-
-  - name: ElevatorRule
-    priority: 25
-    type: "Transitional.ElevatorZone"
-    expr: "A >= 2 and A <= 6 and N <= 2"
-
-  - name: TransitionalGeneric
-    priority: 20
-    type: "Transitional"
-    expr: "A <= 50 and N >= 2"
-
-  #──── Fallback ───────────────────────────────────────────────────────
   - name: UnknownRule
     priority: 1
     type: "Unknown"
-    expr: "true"      # always last and always true
+    expr: "true"
