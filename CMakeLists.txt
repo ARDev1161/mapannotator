@@ -63,7 +63,7 @@ add_library(mapannotator_core STATIC
     ${SEGMENTATION_SRC}
     ${PDDL_SRC}
     ${ZONE_FILTERS_SRC}
-    map_processing.cpp
+    map_processing.cpp map_pipeline.cpp
     utils.hpp config.hpp)
 target_link_libraries(mapannotator_core PUBLIC ${OpenCV_LIBS} yaml-cpp)
 
@@ -171,6 +171,9 @@ if(BUILD_TESTING)
     add_executable(test_map_input quality/test_map_input.cpp)
     target_include_directories(test_map_input PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME map_input COMMAND test_map_input)
+    add_executable(test_map_pipeline quality/test_map_pipeline.cpp)
+    target_link_libraries(test_map_pipeline PRIVATE mapannotator_core)
+    add_test(NAME map_pipeline COMMAND test_map_pipeline)
     add_executable(test_map_geometry quality/test_map_geometry.cpp)
     target_include_directories(test_map_geometry PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_map_geometry PRIVATE ${OpenCV_LIBS})

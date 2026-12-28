@@ -11,14 +11,14 @@
 #include <opencv2/opencv.hpp>
 
 /** Basic parameters describing the map. */
-static struct MapInfo{
+struct MapInfo {
     double resolution; ///< map resolution in metres per pixel
     double originX;    ///< world X coordinate of map origin
     double originY;    ///< world Y coordinate of map origin
     double theta;      ///< map rotation relative to world frame
     int height;        ///< image height in pixels
     int width;         ///< image width in pixels
-} mapInfo;
+};
 
 /**
  * Convert pixel coordinates to world coordinates.

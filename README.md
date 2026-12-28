@@ -38,6 +38,16 @@ that consumes `nav_msgs/OccupancyGrid` messages.
 5. **Outputs** (`pddl/`, `visualization.hpp`, `ros2_node.cpp`): PDDL,
    visualization, and ROS 2 publication.
 
+The CLI and ROS node link the same static `mapannotator_core` library.
+`map_processing.cpp` orchestrates named clearance stages: seed cores, grow,
+label unreached components, merge small zones, split large zones, and encode
+RLE masks and centroids. Graph construction and overlay generation are kept in
+their own translation units. `map_pipeline` shares map alignment, cropped
+metadata/recovery and annotated overlays across both input adapters. The PGM
+and OccupancyGrid adapters retain their respective unknown-cell conventions,
+defaults, ownership and tracking erosion; map metadata is passed explicitly
+rather than held in mutable file-scope state.
+
 ## Semantic processing sequence
 
 ![Semantic processing steps](docs/semantic_actions.png)

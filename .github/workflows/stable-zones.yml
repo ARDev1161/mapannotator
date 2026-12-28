@@ -27,6 +27,19 @@ jobs:
           g++ -std=c++17 -O2 tracking/tracker.cpp tests/tracking_stress.cpp -o build/tracking_stress
           build/tracking_stress
           ROS_DOMAIN_ID=63 python3 quality/check_ros_memory.py build/mapannotator_ros2
+      - name: Compare actual ROS outputs with the base commit for refactors
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'refactor/')
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          git fetch --depth=1 origin "$BASE_SHA"
+          mkdir -p "$RUNNER_TEMP/base-src"
+          git archive "$BASE_SHA" | tar -x -C "$RUNNER_TEMP/base-src"
+          cmake -S "$RUNNER_TEMP/base-src" -B "$RUNNER_TEMP/base-build" -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/base-build" --target mapannotator_ros2 --parallel 2
+          ROS_DOMAIN_ID=63 python3 quality/check_ros_memory.py build/mapannotator_ros2 "$RUNNER_TEMP/base-build/mapannotator_ros2"
   native-arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25

@@ -29,6 +29,7 @@
 #include "mapgraph/typeregistry.h"
 #include "pddl/pddlgenerator.h"
 #include "map_processing.hpp"
+#include "map_pipeline.hpp"
 #include "tracking/geometry.hpp"
 #include "tracking/enclosures.hpp"
 #include "tracking/snapshot.hpp"
@@ -103,7 +104,7 @@ static std::vector<cv::Point> extractLargestContour(const ZoneMask &zone, int ch
     return contours[static_cast<std::size_t>(max_idx)];
 }
 
-static std::vector<cv::Point2d> contourToWorldPoints(const std::vector<cv::Point> &contour)
+static std::vector<cv::Point2d> contourToWorldPoints(const std::vector<cv::Point> &contour, const MapInfo& mapInfo)
 {
     std::vector<cv::Point2d> out;
     if (contour.empty())
@@ -171,7 +172,7 @@ static cv::Vec3b labelColor(int label)
 static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &zones,
                                                   const mapping::ZoneGraph &graph,
                                                   const PDDLGenerator &gen,
-                                                  int chain_method)
+                                                  const MapInfo& mapInfo, int chain_method)
 {
     std::unordered_map<int, AgentZoneInfo> by_id;
 
@@ -180,7 +181,7 @@ static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &z
         AgentZoneInfo info;
         info.id = z.label;
         if (!contour.empty())
-            info.chain_code = contourToWorldPoints(contour);
+            info.chain_code = contourToWorldPoints(contour, mapInfo);
         cv::Vec3b bgr = labelColor(z.label);
         info.color = {bgr[2], bgr[1], bgr[0]};
         by_id[info.id] = std::move(info);
@@ -208,7 +209,7 @@ static std::vector<AgentZoneInfo> buildAgentZones(const std::vector<ZoneMask> &z
 
 static std::string generatePddlFromMap(cv::Mat1b raw,
                                        cv::Mat1b raw_unknown,
-                                       const SegmenterConfig &cfg,
+                                       MapInfo mapInfo, const SegmenterConfig &cfg,
                                        const SegmentationParams &seg_params,
                                        const std::string &start_zone,
                                        const std::string &goal_zone,
@@ -225,11 +226,7 @@ static std::string generatePddlFromMap(cv::Mat1b raw,
     cv::Mat1b raw8u = raw; // read-only alias until the source can be released
 
     cv::Mat aligned;
-    double alignmentAngle = MapPreprocessing::mapAlign(raw8u,
-                                                       aligned,
-                                                       cfg.alignmentConfig);
-    if (aligned.empty())
-        aligned = raw8u; // read-only alias: no alignment was performed
+    double alignmentAngle = map_pipeline::alignInput(raw8u, cfg.alignmentConfig, aligned);
     // Full raw-raster frame; recoverEnclosures below works on the unrotated map.
     const auto sourceMap = mapInfo;
 
@@ -294,17 +291,15 @@ static std::string generatePddlFromMap(cv::Mat1b raw,
             RCLCPP_INFO(rclcpp::get_logger("mapannotator"), "Zone %d removed by %s: %s",
                         r.label, r.filter.c_str(), r.why.c_str());
     }
-    mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
-                                       {crop.left, crop.top, workSize.width, workSize.height});
-
-    if (snapshot && alignmentAngle == 0.0 && cfg.dilateConfig.kernelSize % 2 == 1 &&
-        tracking::recoverEnclosures(raw, unknown, mapInfo.resolution,
-                                    cfg.denoiseConfig.compInMinAreaM2, seg_params.seedClearancePx,
-                                    (cfg.dilateConfig.kernelSize/2)*cfg.dilateConfig.iterations,
-                                    binaryDilated, labels, zones)) {
-        crop = {};
-        mapInfo = sourceMap;
-    }
+    const bool recover = cfg.dilateConfig.kernelSize % 2 == 1;
+    const int erosion = snapshot && alignmentAngle == 0.0 && recover
+        ? (cfg.dilateConfig.kernelSize/2)*cfg.dilateConfig.iterations : 0;
+    mapInfo = map_pipeline::finalizeZoneGeometry(
+        sourceMap, alignmentAngle, workSize, crop, raw,
+        [&]() -> const cv::Mat1b& { return unknown; },
+        binaryDilated, labels, zones, snapshot != nullptr,
+        cfg.denoiseConfig.compInMinAreaM2, seg_params.seedClearancePx,
+        erosion, recover);
     if (snapshot)
         tracking::relabel(snapshot->tracker, mapInfo, binaryDilated, zones, labels);
 
@@ -324,10 +319,8 @@ static std::string generatePddlFromMap(cv::Mat1b raw,
             imageBuffer->resize(static_cast<size_t>(width) * height * 3);
             vis = cv::Mat(height, width, CV_8UC3, imageBuffer->data());
         }
-        renderZonesOverlayInto(zones, baseImage, crop, vis, 0.65);
-        mapping::drawZoneGraphOnMap(graph, vis, mapInfo);
-        unknown_preview::restore(vis, raw_unknown, alignmentAngle,
-                                 {crop.left, crop.top, vis.cols, vis.rows});
+        map_pipeline::renderAnnotatedOverlay(zones, graph, mapInfo, baseImage,
+                                             raw_unknown, alignmentAngle, crop, vis);
         *vis_out = std::move(vis);
 
     }
@@ -335,7 +328,7 @@ static std::string generatePddlFromMap(cv::Mat1b raw,
     PDDLGenerator gen(graph, snapshot != nullptr);
 
     if (agent_zones_out) {
-        *agent_zones_out = buildAgentZones(zones, graph, gen, chain_method);
+        *agent_zones_out = buildAgentZones(zones, graph, gen, mapInfo, chain_method);
         if (snapshot) {
             for (auto& zone : *agent_zones_out) {
                 const auto& name = snapshot->tracker.tracks.at(zone.id).name;
@@ -530,6 +523,7 @@ private:
             }
         }
 
+        MapInfo mapInfo{};
         mapInfo.resolution = msg->info.resolution;
         mapInfo.originX = msg->info.origin.position.x;
         mapInfo.originY = msg->info.origin.position.y;
@@ -552,7 +546,7 @@ private:
         std::string pddl;
         try {
             auto candidate = state_;
-            pddl = generatePddlFromMap(std::move(map), std::move(unknown), config_,
+            pddl = generatePddlFromMap(std::move(map), std::move(unknown), mapInfo, config_,
                                               seg_params_,
                                               start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, overlay_ ? &vis : nullptr,
                                               &agent_zones,
