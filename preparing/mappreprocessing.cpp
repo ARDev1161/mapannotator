@@ -1,5 +1,6 @@
 #include "mappreprocessing.hpp"
 #include "tiled_unknown.hpp"
+#include "tiled_canny.hpp"
 #include "../segmentation/run_components.hpp"
 
 #include <opencv2/imgproc.hpp>
@@ -98,6 +99,43 @@ void MapPreprocessing::drawLine(cv::Mat& im, int x0, int y0, int x1, int y1,
 
 // Вычисляет взвешенную гистограмму углов по изображению rank.
 // Используются cv::Canny и cv::HoughLinesP (вероятностное преобразование Хафа).
+static std::vector<double> weightedAngleHistogramFromEdges(const cv::Mat& edges,
+                                                           const AlignmentConfig& alignmentConfig,
+                                                           bool debug) {
+    std::vector<cv::Vec4i> lines;
+    cv::HoughLinesP(edges, lines,
+                    alignmentConfig.houghConfig.rho,
+                    alignmentConfig.houghConfig.theta,
+                    alignmentConfig.houghConfig.threshold,
+                    alignmentConfig.houghConfig.minLineLength,
+                    alignmentConfig.houghConfig.maxLineGap);
+
+    cv::Mat linesImg;
+    if (debug)
+        linesImg = cv::Mat::zeros(edges.size(), CV_8UC3);
+    auto res = alignmentConfig.histogramConfig.resolution;
+    std::vector<double> hist(res, 0.0);
+    for (const auto& line : lines) {
+        int x0 = line[0], y0 = line[1], x1 = line[2], y1 = line[3];
+        double angle = std::atan2(static_cast<double>(y1 - y0),
+                                  static_cast<double>(x1 - x0)) * 180.0 / CV_PI;
+        double angle_90 = std::fmod(angle, 90.0);
+        if (angle_90 < 0) angle_90 += 90.0;
+        if (debug) {
+            cv::Scalar lineColor(255 * angle_90 / 90.0, 0, 0);
+            MapPreprocessing::drawLine(linesImg, x0, y0, x1, y1, lineColor, 1);
+        }
+        int angle_bin = static_cast<int>(std::floor(angle_90 / 90.0 * res));
+        if (angle_bin < 0)
+            angle_bin = 0;
+        if (angle_bin >= res)
+            angle_bin = res - 1;
+        double length = std::sqrt(std::pow(x1 - x0, 2) + std::pow(y1 - y0, 2));
+        hist[angle_bin] += length;
+    }
+    return hist;
+}
+
 std::vector<double> MapPreprocessing::computeWeightedAngleHistogram(const cv::Mat& rank,
                                                                 const AlignmentConfig& alignmentConfig,
                                                                 bool debug) {
@@ -114,38 +152,7 @@ std::vector<double> MapPreprocessing::computeWeightedAngleHistogram(const cv::Ma
               alignmentConfig.cannyConfig.apertureSize,
               alignmentConfig.cannyConfig.L2gradient);
 
-    std::vector<cv::Vec4i> lines;
-    cv::HoughLinesP(edges, lines,
-                    alignmentConfig.houghConfig.rho,
-                    alignmentConfig.houghConfig.theta,
-                    alignmentConfig.houghConfig.threshold,
-                    alignmentConfig.houghConfig.minLineLength,
-                    alignmentConfig.houghConfig.maxLineGap);
-
-    cv::Mat linesImg;
-    if (debug)
-        linesImg = cv::Mat::zeros(rank.size(), CV_8UC3);
-    auto res = alignmentConfig.histogramConfig.resolution;
-    std::vector<double> hist(res, 0.0);
-    for (const auto& line : lines) {
-        int x0 = line[0], y0 = line[1], x1 = line[2], y1 = line[3];
-        double angle = std::atan2(static_cast<double>(y1 - y0),
-                                  static_cast<double>(x1 - x0)) * 180.0 / CV_PI;
-        double angle_90 = std::fmod(angle, 90.0);
-        if (angle_90 < 0) angle_90 += 90.0;
-        if (debug) {
-            cv::Scalar lineColor(255 * angle_90 / 90.0, 0, 0);
-            drawLine(linesImg, x0, y0, x1, y1, lineColor, 1);
-        }
-        int angle_bin = static_cast<int>(std::floor(angle_90 / 90.0 * res));
-        if (angle_bin < 0)
-            angle_bin = 0;
-        if (angle_bin >= res)
-            angle_bin = res - 1;
-        double length = std::sqrt(std::pow(x1 - x0, 2) + std::pow(y1 - y0, 2));
-        hist[angle_bin] += length;
-    }
-    return hist;
+    return weightedAngleHistogramFromEdges(edges, alignmentConfig, debug);
 }
 
 // По гистограмме находит лучший угол выравнивания с использованием скользящего среднего.
@@ -191,6 +198,16 @@ double MapPreprocessing::findBestAlignmentAngleFromHistogram(const std::vector<d
 // Полный пайплайн выравнивания.
 // В данном примере предварительная обработка реализована простым пороговым преобразованием.
 double MapPreprocessing::findAlignmentAngle(const cv::Mat& grayscale, const AlignmentConfig& config) {
+    const auto& c = config.cannyConfig;
+    // The standard implementation allocates full-image x/y gradients.
+    // Keep the exact Canny result with bounded tile scratch on larger maps.
+    if (grayscale.total() > 4U * 1024U * 1024U &&
+        (c.apertureSize==3 || c.apertureSize==5 || c.apertureSize==7)) {
+        const auto edges = tiled_canny::edges(grayscale,c.lowThreshold,c.highThreshold,
+                                               c.apertureSize,c.L2gradient);
+        return findBestAlignmentAngleFromHistogram(
+            weightedAngleHistogramFromEdges(edges,config,false),config.histogramConfig);
+    }
     cv::Mat binary;
     if (grayscale.type() != CV_8U)
         grayscale.convertTo(binary, CV_8U, 255.0);
