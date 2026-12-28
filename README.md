@@ -410,6 +410,17 @@ same total priority order; normal-size maps retain the binary heap.
 For benchmarking or deployment, set `MAPANNOTATOR_HYBRID_LABELS=1` to force
 the hybrid store or `MAPANNOTATOR_HYBRID_LABELS=0` to keep the contiguous path.
 
+For very large hybrid rasters (at least 128 Mi cells), a grouped frontier
+stores each clearance/depth priority once, with compact two-word pixel entries.
+The complete original offer order still resolves competing labels; a strict
+priority group is finalized before its lower-priority neighbours are offered.
+Extremely long floating-point plateaus retain the full original tie order in
+a local indexed heap. Pending indices use 32-bit group/offset handles when
+possible and widen losslessly by chunk when necessary. This avoids per-pixel
+heap sorting while retaining exactly the same clearance growth result.
+Smaller maps preserve the original queue. Use `MAPANNOTATOR_GROUPED_QUEUE=0`
+to disable or `=1` to force the grouped path on the hybrid store for testing.
+
 Secondary splitting tests its seed components via bounded halo windows
 before materializing a large zone mask. In the standalone headless CLI,
 when diagnostic overlay, zone filters and tracking are all disabled,
