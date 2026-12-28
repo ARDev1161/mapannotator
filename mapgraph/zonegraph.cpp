@@ -78,7 +78,7 @@ void ZoneNode::removePassageTo(const NodePtr& neighbour, double width_m)
 
 ZoneFeatures ZoneNode::features() const noexcept
 {
-    ZoneFeatures f;
+    ZoneFeatures f{};
     f.A  = area_;
     f.P  = perimeter_;
     f.C  = (perimeter_ > 1e-6)
@@ -102,15 +102,44 @@ ZoneFeatures ZoneNode::features() const noexcept
     /* ширины проходов */
     double sum = 0.0, minw = std::numeric_limits<double>::max();
     int    cnt = 0;
+    f.L=length_m_; f.W=width_m_;
+    double minS=std::numeric_limits<double>::infinity(),maxS=-minS;
+    double minT=minS,maxT=-minT;
+    int positioned=0;
+    double biggest=0., second=0., third=0.;
     for (const auto& pas : passages_) {
-        for (double w : pas.widths_m) {
+        bool observed=false;
+        for (size_t i=0;i<pas.widths_m.size();++i) {
+            const double w=pas.widths_m[i];
             sum  += w;
             minw = std::min(minw, w);
             ++cnt;
+            if(w<=0.)continue;
+            ++f.D;
+            observed=true;
+            if(i>=pas.chain_codes.size()||pas.chain_codes[i].empty())continue;
+            const auto& points=pas.chain_codes[i];
+            const auto mid=((points.front()-centroid_)+(points.back()-centroid_))*.5;
+            const double s=mid.dot(major_axis_);
+            const double t=mid.x*(-major_axis_.y)+mid.y*major_axis_.x;
+            minS=std::min(minS,s);maxS=std::max(maxS,s);
+            minT=std::min(minT,t);maxT=std::max(maxT,t);
+            ++positioned;
+        }
+        if(observed)if(auto neighbour=pas.neighbour.lock()) {
+            const double a=neighbour->area();
+            if(a>biggest){third=second;second=biggest;biggest=a;}
+            else if(a>second){third=second;second=a;}
+            else if(a>third)third=a;
         }
     }
+    f.B=area_>0.?third/area_:0.;
     f.w_avg = cnt ? sum / cnt : 0.0;
     f.w_min = cnt ? minw      : 0.0;
+    if(positioned>=2) {
+        if(f.L>0.)f.S=std::clamp((maxS-minS)/f.L,0.,1.);
+        if(f.W>0.)f.T=std::clamp((maxT-minT)/f.W,0.,1.);
+    }
 
     return f;
 }

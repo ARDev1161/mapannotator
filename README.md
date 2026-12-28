@@ -153,8 +153,18 @@ and creates visual previews of the computed zones.
 - `config/rules.yaml` — the zone-type hierarchy and prioritized classification
   rules. Available features include area `A`, aspect ratio `AR`, circularity
   `C`, neighbor count `N`, passage-width statistics `w_min` and `w_avg`, and
-  others. This file determines the semantic information used in PDDL and
-  visualization.
+  others. Oriented length/width `L`/`W` (metres), count of distinct
+  openings `D`, and portal-centre spread `S`/`T` along/across the major
+  rectangle axis and third-largest adjacent space ratio `B` distinguish
+  structural zone types without extra masks. Hall inference requires several
+  substantial adjacent zones; tiny fragments alone are not sufficient.
+  Passage width is not the room width; no observed opening cannot qualify
+  as a doorway. Default rules classify structural roles and leave ambiguous
+  rooms generic: kitchens, bedrooms, utilities, stairs and elevators are
+  not identifiable reliably from a 2D occupancy grid alone. Their type IDs
+  and manual annotations are retained. Named rule predicates are evaluated
+  as dependencies independent of priority; cycles are rejected on load.
+  This file determines the semantic information used in PDDL and visualization.
 - `ros2_node.cpp` exposes parameters that can be set using
   `ros2 run ... --ros-args -p <name>:=<value>`:
   - `map_topic`, `pddl_topic`, `segmentation_topic`;

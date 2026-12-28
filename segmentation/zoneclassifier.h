@@ -17,7 +17,9 @@ class ZoneClassifier
         const TypeInfo*   type{nullptr}; ///< resulting zone type
         int               priority; ///< higher value processed first
         exprtk::expression<double> expr; ///< compiled expression
-        std::vector<std::string>   vars; ///< referenced feature/var names
+        std::vector<std::string>   vars; ///< referenced symbol names
+        std::vector<size_t> dependencies;
+        double* result=nullptr;
     };
 
 public:
@@ -51,7 +53,9 @@ private:
     exprtk::parser<double>       parser_;
 
     // Pointers to feature vars (for speed)
-    double *A_, *P_, *C_, *AR_, *N_, *w_avg_, *w_min_;
+    double *A_, *P_, *C_, *AR_, *N_, *w_avg_, *w_min_, *L_, *W_, *D_, *S_, *T_, *B_;
+    std::vector<unsigned char> evaluated_;
+    bool evaluate(size_t i);
 
     std::unique_ptr<TypeRegistry>      registry_;       ///< registry of zone types
 

@@ -71,6 +71,7 @@ void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
         pixelToWorld(centroid,mapParams),std::move(geometry.rings),
         AABB{geometry.min,geometry.max});
     node->setAspectRatio(geometry.aspect_ratio);
+    node->setOrientedDimensions(geometry.length_m,geometry.width_m,geometry.major_axis);
   }
   // Process each measured portal once; equal-width openings are distinct.
   for(const auto& portal:rle_portals::measure(zones,mapParams,observed,minPassageWidthM))

@@ -20,7 +20,13 @@ struct ZoneFeatures
     double AR;      ///< aspect ratio
     int    N;       ///< neighbours
     double w_avg;   ///< average passage width
-    double w_min;   ///< minimal internal width
+    double w_min;   ///< minimum observed passage width
+    double L=0.;    ///< oriented bounding rectangle length (m)
+    double W=0.;    ///< oriented bounding rectangle width (m)
+    int D=0;        ///< separate physical openings, not unique neighbours
+    double S=0.;    ///< longitudinal portal-centre spread / rectangle length
+    double T=0.;    ///< transverse portal-centre spread / rectangle width
+    double B=0.;    ///< third-largest connected zone area / this zone area
     // … add more if needed
 };
 

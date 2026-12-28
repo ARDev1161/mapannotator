@@ -12,6 +12,8 @@ struct Geometry {
     double area_m2 = 0.0;
     double perimeter_m = 0.0;
     double aspect_ratio = 1.0;
+    double length_m = 0.0, width_m = 0.0;
+    cv::Point2d major_axis{1.,0.}; // unit vector in world coordinates
     cv::Point2d min{};
     cv::Point2d max{};
     std::vector<std::vector<cv::Point2d>> rings;

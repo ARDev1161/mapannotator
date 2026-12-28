@@ -145,7 +145,20 @@ Geometry measure(const ZoneMask& zone, const MapInfo& map) {
     if(!localPoints.empty()) {
         const auto rect=cv::minAreaRect(localPoints);
         const double w=rect.size.width,h=rect.size.height;
-        if(std::min(w,h)>0.0) result.aspect_ratio=std::max(w,h)/std::min(w,h);
+        if(std::min(w,h)>0.0) {
+            result.length_m=std::max(w,h)*map.resolution;
+            result.width_m=std::min(w,h)*map.resolution;
+            result.aspect_ratio=std::max(w,h)/std::min(w,h);
+            cv::Point2f corners[4];
+            rect.points(corners);
+            const auto a=corners[1]-corners[0],b=corners[2]-corners[1];
+            const auto v=cv::norm(a)>=cv::norm(b)?a:b;
+            // Rotate to world frame using the exact map transformation.
+            const double c=std::cos(map.theta),s=std::sin(map.theta);
+            const cv::Point2d world{c*v.x+s*v.y,s*v.x-c*v.y};
+            const double magnitude=cv::norm(world);
+            if(magnitude>0.)result.major_axis=world/magnitude;
+        }
     }
     return result;
 }
