@@ -466,11 +466,24 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     const cv::Rect crop(cropInfo.left, cropInfo.top,
                          preprocessed.cols-cropInfo.left-cropInfo.right,
                          preprocessed.rows-cropInfo.top-cropInfo.bottom);
-    cv::Mat rank = removeGrayIslands(preprocessed(crop));
+    cv::Mat rank;
+    const double rankThreshold=config.binaryThreshold*255;
+    cv::Mat1b view=preprocessed(crop);
+    // Use the exact same threshold result without traversing irrelevant
+    // gray islands. Reuse uniquely produced storage only when the crop
+    // retains most of it; never modify the caller's raw/aligned raster.
+    if(view.total()>1024U*1024U&&crop_components::grayThresholdEquivalent(view,rankThreshold)){
+        const bool owned=preprocessed.datastart!=raw.datastart;
+        if(owned && view.total()>=preprocessed.total()/2){
+            rank=view;
+            cv::threshold(rank,rank,rankThreshold,255,cv::THRESH_BINARY);
+        }else cv::threshold(view,rank,rankThreshold,255,cv::THRESH_BINARY);
+    }else{
+        rank=removeGrayIslands(view);
+        cv::threshold(rank,rank,rankThreshold,255,cv::THRESH_BINARY);
+    }
+    view.release();
     preprocessed.release();
-
-    // Применяем бинаризацию для удаления шума.
-    cv::threshold(rank, rank, config.binaryThreshold * 255, 255, cv::THRESH_BINARY);
 
     // The gray-island output is owned by rank; threshold and inversion can
     // overwrite that 8-bit buffer directly.
@@ -493,18 +506,38 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     std::optional<run_components::Components> cropComponents;
     if (compOutMinSizePx > 0)
         cropComponents = run_components::Components::build(cv::Mat1b(originalCropObstacles), 4);
-    rank = cropComponents
-        ? cv::Mat(run_components::filter(*cropComponents, rank.size(), compOutMinSizePx))
-        : Segmentation::removeSmallConnectedComponents(rank, "fixed", compOutMinSizePx, 4, false);
+    if(cropComponents){
+        // The index preserves original component membership. Delete small
+        // components in the owned rank rather than allocating another copy.
+        cv::Mat1b rank8(rank);
+        for(int c=0;c<int(cropComponents->components().size());++c)
+            if(cropComponents->components()[c].area<compOutMinSizePx)
+                cropComponents->paint(rank8,c,uchar(0));
+        originalCropObstacles.release();
+    }else if(compOutMinSizePx>1)
+        rank=Segmentation::removeSmallConnectedComponents(rank,"fixed",compOutMinSizePx,4,false);
     if (compOutMinSizePx > 0 && (cropInfo.left || cropInfo.right || cropInfo.top || cropInfo.bottom)) {
         cv::Mat observedOccupied;
         cv::compare(raw, 190, observedOccupied, cv::CMP_LE);
         const cv::Mat fullLarge = Segmentation::removeSmallConnectedComponents(
             observedOccupied, "fixed", compOutMinSizePx, 4, false);
         const cv::Rect roi(cropInfo.left, cropInfo.top, rank.cols, rank.rows);
-        cv::Mat supported;
-        cv::bitwise_and(fullLarge(roi), originalCropObstacles, supported);
-        cv::bitwise_or(rank, supported, rank);
+        if(cropComponents){
+            // Restore the same intersection of original obstacle pixels
+            // and observed large walls, just from rejected component runs.
+            const cv::Mat supported=fullLarge(roi);
+            for(int c=0;c<int(cropComponents->components().size());++c)
+                if(cropComponents->components()[c].area<compOutMinSizePx)
+                    cropComponents->forRuns(c,[&](const auto&r){
+                        const auto* src=supported.ptr<uchar>(r.y);
+                        auto* dst=rank.ptr<uchar>(r.y);
+                        for(int x=r.begin;x<r.end;++x)if(src[x])dst[x]=255;
+                    });
+        }else{
+            cv::Mat supported;
+            cv::bitwise_and(fullLarge(roi), originalCropObstacles, supported);
+            cv::bitwise_or(rank, supported, rank);
+        }
     }
 
     // Retain long, thin observed partitions even if their area is below the
@@ -554,7 +587,13 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     // Инвертируем снова.
     cv::bitwise_not(rank, rank);
     // Удаляем маленькие компоненты (внутри).
-    rank = Segmentation::removeSmallConnectedComponents(rank, "fixed", compInMinSizePx, 4, false);
+    if(compInMinSizePx>1){
+        if(auto components=run_components::Components::build(cv::Mat1b(rank),4)){
+            cv::Mat1b rank8(rank);
+            for(int c=0;c<int(components->components().size());++c)
+                if(components->components()[c].area<compInMinSizePx)components->paint(rank8,c,uchar(0));
+        }else rank=Segmentation::removeSmallConnectedComponents(rank,"fixed",compInMinSizePx,4,false);
+    }
 
     // Финальная бинаризация.
     cv::threshold(rank, rank, config.rankBinaryThreshold, 1, cv::THRESH_BINARY);

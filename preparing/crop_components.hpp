@@ -6,6 +6,21 @@
 
 namespace crop_components {
 
+// Gray-island removal only changes some nonzero/nonwhite pixels to 255.
+// If every such pixel already thresholds like 255, that traversal and its
+// output raster cannot affect the binary result.
+inline bool grayThresholdEquivalent(const cv::Mat1b& a,double threshold) {
+    if(!std::isfinite(threshold))return false;
+    if(threshold<0||threshold>=255)return true;
+    for(int y=0;y<a.rows;++y){
+        const auto*p=a.ptr<uchar>(y);
+        for(int x=0;x<a.cols;++x)
+            if(p[x]!=0&&p[x]!=255&&p[x]<=threshold)return false;
+    }
+    return true;
+}
+
+
 // Prove the dominant exterior contour without tracing it. Each unit square
 // whose four corners are foreground pixels lies inside that component's
 // exterior contour, so the number of these disjoint squares is a lower

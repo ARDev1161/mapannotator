@@ -420,6 +420,10 @@ external contour using a strict lower bound from fully foreground 2×2 pixel
 squares and upper bounds from the other component bounding boxes.
 When this proves a unique winner, cropping uses its exact bounding box
 without raster copies; ambiguous cases use the original contour selection.
+The binary threshold can also reuse owned preprocessing storage when gray
+island removal cannot change the result. Area filtering modifies the owned
+mask via component runs, preserving original wall provenance and the exact
+shape checks without another full output raster.
 
 ### Compact distance field
 
@@ -438,9 +442,9 @@ number of iterations. Squared-distance maxima preserve their order;
 the original floating-point clearance threshold is applied after decoding.
 This does not introduce independent segmentation at tile boundaries.
 
-The current growth-label raster is still dense. The compact distance
-field reduces its neighboring buffers but does not, by itself, make
-the complete segmentation pipeline independent of map dimensions.
+Normal-size maps use dense growth labels; large maps can use the adaptive
+label store described above. Input storage and working allocation still
+depend on map dimensions and structure.
 
 The pipeline shares read-only raster views when alignment is disabled or
 the transformation is an identity, and uses an ROI view before the
