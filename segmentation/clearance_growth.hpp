@@ -5,6 +5,7 @@
 #include <limits>
 #include <type_traits>
 #include <opencv2/core.hpp>
+#include "radix_frontier.hpp"
 
 namespace clearance_growth {
 
@@ -195,7 +196,8 @@ template<class Label> struct MatGridAccess {
 template<class Label,class Distance,class Area>
 inline void growByPathClearance(cv::Mat_<Label>& labels,const Area& area,const Distance& dist){
     MatGridAccess<Label> grid(labels);
-    growOnGrid(grid,area,dist);
+    if(labels.total() <= (size_t(1)<<24)) growRadix(grid,area,dist);
+    else growOnGrid(grid,area,dist);
 }
 
 } // namespace clearance_growth

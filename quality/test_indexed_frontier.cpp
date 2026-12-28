@@ -61,6 +61,13 @@ inline void growByPathClearance(cv::Mat1i &labels, const cv::Mat1b &area,
 #include <random>
 #include <iostream>
 #include <opencv2/imgproc.hpp>
+struct ReadCountingDistance {
+    cv::Mat1f values;
+    mutable size_t calls=0;
+    cv::Size size()const{return values.size();}
+    float operator()(int y,int x)const{++calls;return values(y,x);}
+};
+
 int main() {
     cv::setNumThreads(1);
     std::mt19937 rng(103);
@@ -82,11 +89,22 @@ int main() {
         old_clearance_growth::growByPathClearance(old,area,dist);
         clearance_growth::growByPathClearance(target,area,dist);
         CV_Assert(cv::norm(old,target,cv::NORM_INF)==0);
+        // A low strict-depth cutoff exercises the radix bucket's exact
+        // local heap path without constructing a 2^24-pixel-long corridor.
+        cv::Mat1i forced=seed.clone();
+        clearance_growth::MatGridAccess<int> forcedGrid(forced);
+        clearance_growth::growRadix<2>(forcedGrid,area,dist);
+        CV_Assert(cv::norm(old,forced,cv::NORM_INF)==0);
         cv::Mat1s compactBacking(rows+2,cols+2,short(0));
         cv::Mat1s compact=compactBacking(cv::Rect(1,1,cols,rows));
         seed.convertTo(compact,CV_16S);
         clearance_growth::growByPathClearance(compact,area,dist);
         cv::Mat1i converted; compact.convertTo(converted,CV_32S);
+        CV_Assert(cv::norm(old,converted,cv::NORM_INF)==0);
+        cv::Mat1s forceNarrow;seed.convertTo(forceNarrow,CV_16S);
+        clearance_growth::MatGridAccess<short> forceNarrowGrid(forceNarrow);
+        clearance_growth::growRadix<2>(forceNarrowGrid,area,dist);
+        forceNarrow.convertTo(converted,CV_32S);
         CV_Assert(cv::norm(old,converted,cv::NORM_INF)==0);
     }
     // More than 32K simultaneous frontier cells and multiple chunks:
@@ -102,5 +120,14 @@ int main() {
     clearance_growth::growByPathClearance(narrow,area,dist);
     cv::Mat1i result; narrow.convertTo(result,CV_32S);
     CV_Assert(cv::norm(wide,result,cv::NORM_INF)==0);
+    // An equal-clearance plateau never needs to reread the distance of a
+    // pending cell: the prior offer already proves its clearance is enough.
+    cv::Mat1b plateau(257,269,uchar(255));
+    cv::Mat1i plateauLabels(plateau.size(),0);
+    plateauLabels(0,0)=1;plateauLabels(256,268)=2;
+    ReadCountingDistance counted{cv::Mat1f(plateau.size(),1.f)};
+    clearance_growth::growByPathClearance(plateauLabels,plateau,counted);
+    CV_Assert(cv::countNonZero(plateauLabels)==int(plateau.total()));
+    CV_Assert(counted.calls<=plateau.total());
     std::cout<<"1000 randomized reference comparisons exact for wide and narrow rasters; >32K concurrent frontier test passed\n";
 }

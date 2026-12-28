@@ -406,7 +406,16 @@ compressed into constant/RLE intervals. The priority queue still compares
 the original per-pixel path clearance, depth, zone ID, and pixel index.
 A capacity overflow falls back to the exact 32-bit implementation. For the
 large-map label store, the indexed frontier uses a four-child heap with the
-same total priority order; normal-size maps retain the binary heap.
+same total priority order. Ordinary dense maps (at most 2^24 cells) use
+a monotone radix frontier with one indexed entry per pending pixel:
+the lossless 64-bit key orders path clearance and depth, while zone ID
+and pixel index resolve competing offers. Equal-key groups are finalized
+together only when every child must have a strictly lower priority.
+At extreme floating-point path lengths where that property is not guaranteed,
+the bucket uses the original canonical binary-heap tie order. No additional
+map-sized raster is needed. All radix buckets draw from a shared reusable
+block pool, rather than independently growing per-priority allocations.
+Larger dense maps retain the original heap.
 For benchmarking or deployment, set `MAPANNOTATOR_HYBRID_LABELS=1` to force
 the hybrid store or `MAPANNOTATOR_HYBRID_LABELS=0` to keep the contiguous path.
 

@@ -26,3 +26,18 @@ jobs:
           g++ -std=c++17 -O2 tracking/tracker.cpp tests/tracking_stress.cpp -o build/tracking_stress
           build/tracking_stress
           ROS_DOMAIN_ID=63 python3 quality/check_ros_memory.py build/mapannotator_ros2
+  native-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopencv-dev libopencv-contrib-dev libyaml-cpp-dev build-essential cmake python3-opencv python3-numpy
+      - name: Build and test native ARM64 CLI
+        run: |
+          test "$(uname -m)" = aarch64
+          cmake -S . -B build-arm -DMAPANNOTATOR_BUILD_ROS2=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-arm --parallel 2
+          ctest --test-dir build-arm --output-on-failure
