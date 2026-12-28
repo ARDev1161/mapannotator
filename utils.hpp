@@ -2,6 +2,7 @@
 #define UTILS_H
 
 #include <stdexcept>
+#include <iostream>
 #include <algorithm>
 #include <filesystem>
 #include <cstdlib>

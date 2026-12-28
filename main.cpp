@@ -4,7 +4,6 @@
 #include <string>
 #include <filesystem>
 #include <opencv2/opencv.hpp>
-#include <opencv2/ximgproc.hpp>
 #include "yaml-cpp/yaml.h"
 
 #include "mapgraph/zonegraph.hpp"
@@ -56,6 +55,9 @@ int main(int argc, char** argv) try
         return 1;
     }
     std::cout << "Loaded config from: " << configFile << std::endl;
+
+    const bool graphFiles = config["diagnostics"] ?
+        config["diagnostics"]["graph_files"].as<bool>(true) : true;
 
     tracking::Snapshot state;
     tracking::Snapshot* snapshot = nullptr;
@@ -230,7 +232,7 @@ int main(int argc, char** argv) try
     // Генерация графа связности зон
     ZoneGraph graph;
     buildGraph(graph, zones, mapInfo, labels.centroids,
-               snapshot ? &snapshot->tracker : nullptr);
+               snapshot ? &snapshot->tracker : nullptr, graphFiles);
 
     // Отрисовка графа связности поверх кадрированного/выравненного изображения
     cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);

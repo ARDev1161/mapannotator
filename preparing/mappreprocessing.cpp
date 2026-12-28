@@ -214,67 +214,65 @@ cv::Mat MapPreprocessing::unknownRegionsDissolution(const cv::Mat& src,
     const uchar GRAY = 205; // 205 default for ROS2 maps
     const uchar BLACK = 190, WHITE = 230; // Black max & white min thresholds
 
-    /* ---------- маски исходного состояния ---------- */
-    cv::Mat black, white, gray;
-    cv::compare(src, BLACK, black, cv::CMP_LE);   // <= BLACK
-    cv::compare(src, WHITE, white, cv::CMP_GE);   // >= WHITE
-    cv::Mat bw;                                   // чёрное ∪ белое
-    cv::bitwise_or(black, white, bw);
-    cv::bitwise_not(bw, gray);                    // всё, что не 0 и не 255
-
-    showMatDebug("BLACK", black);
-    showMatDebug("WHITE", white);
-    showMatDebug("Gray", gray);
-
-    /* если серого нет – ничего делать не нужно */
-    if (!cv::countNonZero(gray))
-        return src.clone();
-
-    const bool hasBlack = cv::countNonZero(black) > 0;
-    const bool hasWhite = cv::countNonZero(white) > 0;
-
-    // ---------- Быстрая разметка неопределённых областей ----------
-    cv::Mat dst(src.size(), CV_8UC1, cv::Scalar(GRAY));
-    dst.setTo(0, black);
-    dst.setTo(254, white);
-
-    if (!hasBlack && !hasWhite)
-        return dst; // только серое — оставить как есть
-
-    if (!hasBlack || !hasWhite)
-    {
-        // Только один класс присутствует: заливаем серое им.
-        dst.setTo(hasBlack ? 0 : 254, gray);
+    // Only unknown cells need both distances. Count them without generating
+    // three full-size masks, then reuse one OpenCV distance buffer for both
+    // passes. The first distance is retained only for unknown pixels.
+    size_t grayCount = 0;
+    bool hasBlack = false, hasWhite = false;
+    for (int y = 0; y < src.rows; ++y) {
+        const auto *row = src.ptr<uchar>(y);
+        for (int x = 0; x < src.cols; ++x) {
+            const uchar v = row[x];
+            if (v <= BLACK) hasBlack = true;
+            else if (v >= WHITE) hasWhite = true;
+            else ++grayCount;
+        }
+    }
+#ifdef SHOW_DEBUG_IMAGES
+    if (!isHeadlessMode()) {
+        showMatDebug("BLACK", src <= BLACK);
+        showMatDebug("WHITE", src >= WHITE);
+        showMatDebug("Gray", (src > BLACK) & (src < WHITE));
+    }
+#endif
+    if (grayCount == 0) return src.clone();
+    if (!hasBlack || !hasWhite) {
+        const uchar value = hasBlack ? 0 : hasWhite ? 254 : GRAY;
+        cv::Mat dst(src.size(), CV_8UC1, cv::Scalar(value));
         showMatDebug("dst", dst);
         return dst;
     }
 
-    // Есть оба класса: выбираем ближайший через distance transform.
-    cv::Mat invBlack, invWhite;
-    cv::bitwise_not(black, invBlack);   // 0 там, где black=255
-    cv::bitwise_not(white, invWhite);   // 0 там, где white=255
-
-    cv::Mat1f distToBlack, distToWhite;
-    cv::distanceTransform(invBlack, distToBlack, cv::DIST_L2, 3);
-    cv::distanceTransform(invWhite, distToWhite, cv::DIST_L2, 3);
-
-    // Выбираем класс с минимальной дистанцией.
-    for (int y = 0; y < dst.rows; ++y)
-    {
-        uchar *dstRow = dst.ptr<uchar>(y);
-        const uchar *grayRow = gray.ptr<uchar>(y);
-        const float *dbRow = distToBlack.ptr<float>(y);
-        const float *dwRow = distToWhite.ptr<float>(y);
-        for (int x = 0; x < dst.cols; ++x)
-        {
-            if (!grayRow[x])
-                continue;
-            dstRow[x] = (dbRow[x] <= dwRow[x]) ? 0 : 254;
-        }
+    cv::Mat1b scratch;
+    cv::Mat1f distance;
+    cv::compare(src, BLACK, scratch, cv::CMP_GT);
+    cv::distanceTransform(scratch, distance, cv::DIST_L2, 3);
+    std::vector<float> blackAtGray;
+    blackAtGray.reserve(grayCount);
+    for (int y = 0; y < src.rows; ++y) {
+        const auto *row = src.ptr<uchar>(y);
+        const auto *d = distance.ptr<float>(y);
+        for (int x = 0; x < src.cols; ++x)
+            if (row[x] > BLACK && row[x] < WHITE) blackAtGray.push_back(d[x]);
     }
 
-    showMatDebug("dst", dst);
-    return dst;    // RVO/NRVO или перемещение — без лишних копий
+    // OpenCV writes into the same allocated buffers. Once the second
+    // transform has finished, its input mask becomes the final output.
+    cv::compare(src, WHITE, scratch, cv::CMP_LT);
+    cv::distanceTransform(scratch, distance, cv::DIST_L2, 3);
+    size_t i = 0;
+    for (int y = 0; y < src.rows; ++y) {
+        const auto *row = src.ptr<uchar>(y);
+        const auto *d = distance.ptr<float>(y);
+        auto *out = scratch.ptr<uchar>(y);
+        for (int x = 0; x < src.cols; ++x) {
+            const uchar v = row[x];
+            out[x] = v <= BLACK ? 0 : v >= WHITE ? 254 :
+                (blackAtGray[i++] <= d[x] ? 0 : 254);
+        }
+    }
+    showMatDebug("dst", scratch);
+    return scratch;
 }
 
 // Удаляет "серые островки" – области неизвестных пикселей,
@@ -363,14 +361,16 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
 
     // Устраняем серые (неизвестные) зоны перед дальнейшей обработкой
     cv::Mat preprocessed = unknownRegionsDissolution(raw);
-    cv::Mat out;
-    preprocessed.convertTo(out, CV_8U, 255);
-    showMatDebug("unknownRegionsDissolution", out);
+#ifdef SHOW_DEBUG_IMAGES
+    if (!isHeadlessMode()) {
+        cv::Mat out;
+        preprocessed.convertTo(out, CV_8U, 255);
+        showMatDebug("unknownRegionsDissolution", out);
+    }
+#endif
 
     // Создаем бинарную карту и вычисляем обрезку по наибольшему контуру.
     cv::Mat1b binaryForCrop = makeBinary(preprocessed, config.binaryForCropThreshold * 255, 255);
-    cv::Mat binaryForCrop8u;
-    binaryForCrop.convertTo(binaryForCrop8u, CV_8U);
 
     // Кадрируем по наибольшему контуру, чтобы отсечь пустые поля без ручного padding.
     auto cropByLargestContour = [](const cv::Mat &binary) -> Segmentation::CropInfo
@@ -399,11 +399,13 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
         info.bottom = binary.rows - (best.y + best.height);
         return info;
     };
-    Segmentation::CropInfo cropInfo = cropByLargestContour(binaryForCrop8u);
+    Segmentation::CropInfo cropInfo = cropByLargestContour(binaryForCrop);
+    binaryForCrop.release();
 
     // Освобождаем память, если необходимо.
     // Обрезаем исходное изображение до ROI.
     cv::Mat rank = Segmentation::cropBackground(preprocessed, cropInfo);
+    preprocessed.release();
     rank = removeGrayIslands(rank);
 
     // Применяем бинаризацию для удаления шума.
@@ -423,7 +425,7 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
 
     // Area filtering acts on a segmentation-only mask. Cropping can sever
     // small fragments from a large observed wall, so retain their provenance.
-    const cv::Mat originalCropObstacles = compOutMinSizePx > 0 ? rank.clone() : cv::Mat();
+    cv::Mat originalCropObstacles = compOutMinSizePx > 0 ? rank : cv::Mat();
     rank = Segmentation::removeSmallConnectedComponents(rank, "fixed", compOutMinSizePx, 4, false);
     if (compOutMinSizePx > 0 && (cropInfo.left || cropInfo.right || cropInfo.top || cropInfo.bottom)) {
         cv::Mat observedOccupied;
@@ -470,6 +472,7 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
             if (span >= 8.0 * maxD) rank(box).setTo(255, component);
         }
     }
+    originalCropObstacles.release();
     // Инвертируем снова.
     rank = makeInvert(rank);
     // Удаляем маленькие компоненты (внутри).

@@ -216,7 +216,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
                                        cv::Mat *vis_out = nullptr,
                                        std::vector<AgentZoneInfo> *agent_zones_out = nullptr,
                                        int chain_method = cv::CHAIN_APPROX_SIMPLE,
-                                       const zone_filters::Pipeline *zoneFilters = nullptr)
+                                       const zone_filters::Pipeline *zoneFilters = nullptr, bool graphFiles = true)
 {
     // The OccupancyGrid conversion already supplied an 8-bit matrix.
     const cv::Mat1b raw8u = raw;
@@ -281,7 +281,7 @@ static std::string generatePddlFromMap(const cv::Mat1b &raw,
 
     ZoneGraph graph;
     buildGraph(graph, zones, mapInfo, labels.centroids,
-               snapshot ? &snapshot->tracker : nullptr);
+               snapshot ? &snapshot->tracker : nullptr, graphFiles);
 
     cv::Mat baseImage = aligned.empty() ? cv::Mat(raw) : aligned;
     if (baseImage.channels() > 1)
@@ -332,6 +332,7 @@ public:
             zone_filters_.add(name, params);
             RCLCPP_INFO(get_logger(), "Zone filter %s enabled", name.c_str());
         }
+        graph_files_ = declare_parameter("diagnostics.graph_files", true);
         tracking_ = declare_parameter("tracking.enabled", false);
         state_.path = declare_parameter("tracking.path", std::string());
         state_.mapId = declare_parameter("tracking.map_id", std::string());
@@ -508,7 +509,7 @@ private:
                                               seg_params_,
                                               start_zone_, goal_zone_, tracking_ ? &candidate : nullptr, tracking_unknown, &vis,
                                               &agent_zones,
-                                              chain_approx_method_, &zone_filters_);
+                                              chain_approx_method_, &zone_filters_, graph_files_);
             if (tracking_) {
                 candidate.save();
                 state_ = std::move(candidate);
@@ -624,6 +625,7 @@ private:
     std::string goal_zone_;
     double seed_clearance_m_{0.0};
     int chain_approx_method_{cv::CHAIN_APPROX_SIMPLE};
+    bool graph_files_{true};
 };
 
 int main(int argc, char **argv)

@@ -342,3 +342,23 @@ ROS 2: `-p "zone_filters.enabled:=[unknown_fringe,min_clearance]"` и
 
 Новый фильтр: класс-наследник `zone_filters::ZoneFilter` и запись в `registry()`
 в `zone_filters/zone_filters.cpp`; сегментацию менять не нужно.
+
+### Малоресурсная headless-сборка
+
+Для бортового компьютера можно собрать OpenCV без Qt/GTK, GDAL, DICOM и
+неиспользуемых кодеков. Штатная desktop-сборка не меняется. Пример для
+OpenCV 4.10.0 (исходники официального тега должны быть доступны локально):
+
+    sh scripts/build_minimal_opencv.sh /path/to/opencv /path/to/opencv-build /path/to/opencv-install
+    cmake -S . -B build-embedded -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMAPANNOTATOR_BUILD_ROS2=OFF -DOpenCV_DIR=/path/to/opencv-install/lib/cmake/opencv4
+    cmake --build build-embedded --parallel
+    MAPANNOTATOR_HEADLESS=1 ./build-embedded/mapannotator map.pgm default.yml
+
+Для ROS 2 включите MAPANNOTATOR_BUILD_ROS2 (или используйте соответствующую
+сборку OpenCV в Yocto/colcon). Тесты сравнения скелетизации требуют
+дополнительный модуль ximgproc; он не нужен рабочим бинарникам.
+
+Отдельные файлы graph.dot и graph_preview.png можно отключить параметром
+diagnostics.graph_files: false в конфигурации CLI или одноимённым ROS 2
+параметром. По умолчанию они генерируются как раньше; сегментация, PDDL,
+семантический граф и публикуемое изображение при отключении остаются.

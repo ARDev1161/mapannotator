@@ -8,7 +8,6 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <opencv2/ximgproc.hpp>
 #include <optional>
 #include <queue>
 #include <string>
@@ -295,7 +294,7 @@ static void annotateGraph(ZoneGraph &graph, const std::string &rulefile, trackin
 //--------------------------------------------------------------------------
 void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
                 const MapInfo &mapParams,
-                const std::unordered_map<int, cv::Point> &centroids, tracking::Tracker* tracker) {
+                const std::unordered_map<int, cv::Point> &centroids, tracking::Tracker* tracker, bool graphFiles) {
   auto add = [&](ZoneId id, ZoneType t, cv::Point2d c, double area,
                  double perimeter) {
     graphOut.addNode(id, t, area, perimeter, c,
@@ -363,6 +362,7 @@ void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
   };
 
   annotateGraph(graphOut, locateRules(), tracker);
+  if (!graphFiles) return;
 
   /* ---------- DOT‑файл ----------------------------------------------- */
   std::ofstream dot("graph.dot");
@@ -388,7 +388,7 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   const double res = params.resolution > 0.0 ? params.resolution : 0.05;
   const int rows = srcBinary.rows, cols = srcBinary.cols;
 
-  cv::Mat1b freeMask = srcBinary > 0;
+  const cv::Mat1b &freeMask = srcBinary; // All consumers test for nonzero.
   cv::Mat1f dist;
   cv::distanceTransform(freeMask, dist, cv::DIST_L2, cv::DIST_MASK_PRECISE);
 
@@ -467,12 +467,14 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   const int minZonePx = std::max(1, static_cast<int>(std::lround(params.minZoneAreaM2 / px2)));
   {
     cv::Mat1b unreached = freeMask & (lab == 0);
-    cv::Mat ul, ust, uc;
-    const int nu = connectedComponentsWithStatsST(unreached, ul, ust, uc, 8, CV_32S);
-    for (int c = 1; c < nu; ++c) {
-      if (ust.at<int>(c, cv::CC_STAT_AREA) < minZonePx) continue;
-      const int label = ++nextLabel;
-      lab.setTo(label, ul == c);
+    if (cv::countNonZero(unreached)) {
+      cv::Mat ul, ust, uc;
+      const int nu = connectedComponentsWithStatsST(unreached, ul, ust, uc, 8, CV_32S);
+      for (int c = 1; c < nu; ++c) {
+        if (ust.at<int>(c, cv::CC_STAT_AREA) < minZonePx) continue;
+        const int label = ++nextLabel;
+        lab.setTo(label, ul == c);
+      }
     }
   }
 
@@ -542,32 +544,43 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       cv::Mat1i zoneLabels = lab(roi);
       const cv::Mat1b zoneRoi = zoneLabels == zid;
       const cv::Mat1f distRoi = dist(roi);
-      const cv::Mat1b outside = zoneRoi == 0;
-      cv::Mat Wz, g;
-      distRoi.copyTo(Wz);
-      Wz.setTo(0.0f, outside);
-      for (int i = 0; i < splitSteps; ++i) {
-        cv::dilate(Wz, g, kernel);
-        g.setTo(0.0f, outside);
-        std::swap(Wz, g);
-      }
-      const cv::Mat1f Wzf = Wz;
-      cv::Mat1b subRoi(roi.height, roi.width, uchar(0));
-      for (int y = 0; y < roi.height; ++y)
-        for (int x = 0; x < roi.width; ++x)
-          if (zoneRoi(y, x) && distRoi(y, x) > 2.0f && Wzf(y, x) > 0.0f &&
-              distRoi(y, x) > params.clearanceCutRatio * Wzf(y, x))
-            subRoi(y, x) = 255;
-      cv::Mat sl, sst, sc;
-      const int ns = connectedComponentsWithStatsST(subRoi, sl, sst, sc, 8, CV_32S);
-      cv::Mat1i part(roi.height, roi.width, 0);
+      cv::Mat1i part;
       int nparts = 0;
-      for (int c = 1; c < ns; ++c) {
-        if (sst.at<int>(c, cv::CC_STAT_AREA) < subCorePx) continue;
-        ++nparts;
-        part.setTo(nparts, sl == c);
-      }
-      if (nparts < 2) continue;
+      {
+        cv::Mat1b subRoi(roi.size(), uchar(0));
+        {
+          const cv::Mat1b outside = zoneRoi == 0;
+          cv::Mat Wz, g;
+          distRoi.copyTo(Wz);
+          Wz.setTo(0.0f, outside);
+          for (int i = 0; i < splitSteps; ++i) {
+            cv::dilate(Wz, g, kernel);
+            g.setTo(0.0f, outside);
+            std::swap(Wz, g);
+          }
+          const cv::Mat1f Wzf = Wz;
+          for (int y = 0; y < roi.height; ++y) {
+            const auto *zone = zoneRoi.ptr<uchar>(y);
+            const auto *d = distRoi.ptr<float>(y);
+            const auto *w = Wzf.ptr<float>(y);
+            auto *sub = subRoi.ptr<uchar>(y);
+            for (int x = 0; x < roi.width; ++x)
+              if (zone[x] && d[x] > 2.0f && w[x] > 0.0f &&
+                  d[x] > params.clearanceCutRatio * w[x])
+                sub[x] = 255;
+          }
+        } // Release the two local distance windows before labelling.
+        cv::Mat sst, sc;
+        const int ns = connectedComponentsWithStatsST(subRoi, part, sst, sc, 8, CV_32S);
+        std::vector<int> remap(static_cast<size_t>(ns), 0);
+        for (int c = 1; c < ns; ++c)
+          if (sst.at<int>(c, cv::CC_STAT_AREA) >= subCorePx) remap[c] = ++nparts;
+        if (nparts < 2) continue;
+        for (int y = 0; y < roi.height; ++y) {
+          int *p = part.ptr<int>(y);
+          for (int x = 0; x < roi.width; ++x) p[x] = remap[p[x]];
+        }
+      } // CCL stats and seed mask are no longer needed by the flood.
       flood(part, zoneRoi, distRoi);
       // merge parts below splitMinPartM2 into the neighbour with the longest border
       for (;;) {

@@ -76,12 +76,13 @@ std::vector<ZoneMask> segmentByNormalizedClearance(const cv::Mat1b &srcBinary,
  * @param zones      Zone masks (read-only).
  * @param mapParams  Map metadata describing resolution/origin.
  * @param centroids  Centroid locations in pixel coordinates.
+ * @param graphFiles Write standalone DOT/PNG diagnostics (not the ROS overlay).
  */
 void buildGraph(mapping::ZoneGraph &graphOut,
                 const std::vector<ZoneMask> &zones,
                 const MapInfo & mapParams,
                 const std::unordered_map<int, cv::Point> &centroids,
-                tracking::Tracker* tracker = nullptr);
+                tracking::Tracker* tracker = nullptr, bool graphFiles = true);
 
 /**
  * @brief Tint zones over the cropped base image for visualization.

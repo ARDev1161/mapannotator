@@ -10,7 +10,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Only the modules the code calls: ${OpenCV_LIBS} without components links every
 # installed module (dnn, gapi, calib3d, wechat_qrcode, ...), which the robot then
 # has to map and relocate at start for nothing.
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs highgui ximgproc)
+include(CTest)
+set(MAPANNOTATOR_OPENCV_COMPONENTS core imgproc imgcodecs highgui)
+if(BUILD_TESTING)
+    list(APPEND MAPANNOTATOR_OPENCV_COMPONENTS ximgproc)
+endif()
+find_package(OpenCV REQUIRED COMPONENTS ${MAPANNOTATOR_OPENCV_COMPONENTS})
 find_package(YAML-CPP REQUIRED)
 
 if(MAPANNOTATOR_BUILD_ROS2)
@@ -122,6 +127,10 @@ if(BUILD_TESTING)
     add_executable(test_wall_thinning quality/test_wall_thinning.cpp)
     target_link_libraries(test_wall_thinning PRIVATE ${OpenCV_LIBS})
     add_test(NAME wall_thinning COMMAND test_wall_thinning)
+    add_executable(test_unknown_dissolution quality/test_unknown_dissolution.cpp
+        preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
+    target_link_libraries(test_unknown_dissolution PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME unknown_dissolution COMMAND test_unknown_dissolution)
     add_executable(test_gray_islands quality/test_gray_islands.cpp
         preparing/mappreprocessing.cpp segmentation/segmentation.cpp)
     target_link_libraries(test_gray_islands PRIVATE ${OpenCV_LIBS} yaml-cpp)
