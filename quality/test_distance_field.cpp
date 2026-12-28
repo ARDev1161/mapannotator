@@ -48,6 +48,11 @@ int main() {
         if(size_t(n)!=cc->components().size()+1)throw std::runtime_error("row count differs");
         for(int c=0;c<n-1;++c)cc->paint(painted,c,c+1);
         equal(painted,denseLabels,"streamed core component raster differs");
+        auto maskSource=[&](cv::Rect window,cv::Mat1b& out){area(window).copyTo(out);};
+        compact_distance::SourceCoreRows source(d,roi,maskSource,steps,.6,64);
+        cv::Mat1b streamed(area.size());
+        for(int y=0;y<area.rows;++y){const auto* p=source.row(y);std::copy(p,p+area.cols,streamed.ptr<uchar>(y));}
+        equal(streamed,core,"source-mask tiled core differs");
     }
     std::cout<<"300 random/large exact EDT/crop/core/streamed component comparisons\n";
 }

@@ -68,6 +68,11 @@ inline void validateSegmentationMethod(const std::string &name)
 std::vector<ZoneMask> segmentByNormalizedClearance(const cv::Mat1b &srcBinary,
                                                    LabelsInfo &labels,
                                                    const SegmentationParams &params);
+// Ownership-taking variant: the dense rank can be released after EDT and
+// packing when callers have no remaining raster consumers.
+std::vector<ZoneMask> segmentByNormalizedClearancePacked(cv::Mat1b owned,
+                                                         LabelsInfo &labels,
+                                                         const SegmentationParams &params);
 
 /**
  * @brief Build a ZoneGraph from segmented zones and their label raster.

@@ -13,13 +13,14 @@ namespace clearance_growth {
 // At equal bottleneck, the shorter path since the last decrease wins. This
 // prevents a front from gaining priority again just beyond a narrow saddle.
 // No new seeds, masks or post-processing: only the existing frontier queue.
-template<class Label, class Distance>
-inline void growByPathClearance(cv::Mat_<Label> &labels, const cv::Mat1b &area,
+template<class Grid, class Distance,class Area>
+inline void growOnGrid(Grid &labels, const Area &area,
                                 const Distance &dist) {
+    using Label = typename Grid::value_type;
     static_assert(std::is_same_v<Label, int> || std::is_same_v<Label, short>);
     constexpr bool narrow = std::is_same_v<Label, short>;
-    const int rows = labels.rows, cols = labels.cols;
-    CV_Assert(area.size() == labels.size() && dist.size() == labels.size());
+    const int rows = labels.rows(), cols = labels.cols();
+    CV_Assert(area.size() == cv::Size(cols, rows) && dist.size() == cv::Size(cols, rows));
     CV_Assert(labels.total() <= static_cast<size_t>(std::numeric_limits<int>::max()));
     static const int dx[8] = {1, -1, 0, 0, 1, 1, -1, -1};
     static const int dy[8] = {0, 0, 1, -1, 1, -1, 1, -1};
@@ -27,11 +28,20 @@ inline void growByPathClearance(cv::Mat_<Label> &labels, const cv::Mat1b &area,
         float capacity;
         float depth;
         int idx;
-        int label;
+        // Narrow labels and chunk-local pending slot fit in one int32.
+        // Keep the item size at 16 bytes while eliminating a label-grid
+        // lookup on every heap move. Slot never affects priority ordering.
+        int labelSlot;
+        int label() const {
+            if constexpr (narrow) return labelSlot & 0xffff;
+            else return labelSlot;
+        }
+        int slot() const { return labelSlot >> 16; }
+        void setSlot(int slot) { labelSlot = (labelSlot & 0xffff) | (slot << 16); }
         bool operator<(const Item &o) const {
             if (capacity != o.capacity) return capacity < o.capacity;
             if (depth != o.depth) return depth > o.depth;
-            if (label != o.label) return label > o.label;
+            if (label() != o.label()) return label() > o.label();
             return idx > o.idx;
         }
     };
@@ -66,16 +76,13 @@ inline void growByPathClearance(cv::Mat_<Label> &labels, const cv::Mat1b &area,
     std::vector<Chunk> chunks;
     if constexpr (narrow) chunks.resize((labels.total() + chunkSize - 1) / chunkSize);
     std::vector<Item> frontier;
-    Label *linear = labels.isContinuous() ? labels.template ptr<Label>() : nullptr;
-    auto at = [&](int idx) -> Label & {
-        return linear ? linear[idx] : labels(idx / cols, idx % cols);
-    };
+    auto at = [&](int idx) { return labels.get(idx); };
+    auto setAt = [&](int idx, Label v) {labels.set(idx,v);};
     auto index = [&](size_t i) {
         const int idx = frontier[i].idx;
         if constexpr (narrow) {
-            const int slot = -int(at(idx)) - 1;
-            chunks[idx >> chunkShift].positions[slot] = int(i);
-        } else at(idx) = -static_cast<int>(i + 1);
+            chunks[idx >> chunkShift].positions[frontier[i].slot()] = int(i);
+        } else setAt(idx, -static_cast<int>(i + 1));
     };
     auto siftUp = [&](size_t pos) {
         Item item = frontier[pos];
@@ -89,13 +96,14 @@ inline void growByPathClearance(cv::Mat_<Label> &labels, const cv::Mat1b &area,
         frontier[pos] = item;
         index(pos);
     };
-    auto offer = [&](const Item &item) {
+    auto offer = [&](Item item) {
         const int existing = at(item.idx);
         if (existing > 0) return;
         if (existing == 0) {
             if constexpr (narrow) {
                 const int slot = chunks[item.idx >> chunkShift].allocate();
-                at(item.idx) = static_cast<Label>(-slot - 1);
+                setAt(item.idx, static_cast<Label>(-slot - 1));
+                item.setSlot(slot);
             }
             frontier.push_back(item);
             siftUp(frontier.size() - 1);
@@ -104,6 +112,7 @@ inline void growByPathClearance(cv::Mat_<Label> &labels, const cv::Mat1b &area,
                 ? static_cast<size_t>(chunks[item.idx >> chunkShift].positions[-existing - 1])
                 : static_cast<size_t>(-existing - 1);
             if (frontier[pos] < item) {
+                if constexpr (narrow) item.setSlot(-existing - 1);
                 frontier[pos] = item;
                 siftUp(pos);
             }
@@ -129,30 +138,52 @@ inline void growByPathClearance(cv::Mat_<Label> &labels, const cv::Mat1b &area,
         }
         // Final assignment cannot be superseded by a worse offer.
         if constexpr (narrow)
-            chunks[result.idx >> chunkShift].release(-int(at(result.idx)) - 1);
-        at(result.idx) = static_cast<Label>(result.label);
+            chunks[result.idx >> chunkShift].release(result.slot());
+        setAt(result.idx, static_cast<Label>(result.label()));
         return result;
     };
     auto enqueue = [&](int y, int x, int label, float capacity, float depth) {
         for (int k = 0; k < 8; ++k) {
             const int ny = y + dy[k], nx = x + dx[k];
             if (ny < 0 || nx < 0 || ny >= rows || nx >= cols ||
-                !area(ny, nx) || labels(ny, nx) > 0) continue;
+                !area(ny, nx) || labels.finalized(ny*cols+nx)) continue;
             const float nextCapacity = std::min(capacity, dist(ny, nx));
             const float step = k < 4 ? 1.f : 1.41421356237f;
             const float nextDepth = (nextCapacity < capacity ? 0.f : depth) + step;
             offer({nextCapacity, nextDepth, ny * cols + nx, label});
         }
     };
-    for (int y = 0; y < rows; ++y)
-        for (int x = 0; x < cols; ++x)
-            if (labels(y, x) > 0 && area(y, x))
-                enqueue(y, x, labels(y, x), dist(y, x), 0.f);
+    labels.forSeeds([&](int y,int x,Label label){
+        if(area(y,x))enqueue(y,x,label,dist(y,x),0.f);
+    });
     while (!frontier.empty()) {
         const auto item = pop();
         const int y = item.idx / cols, x = item.idx % cols;
-        enqueue(y, x, item.label, item.capacity, item.depth);
+        enqueue(y, x, item.label(), item.capacity, item.depth);
     }
+}
+
+// Existing matrix users share the same priority and frontier implementation.
+template<class Label> struct MatGridAccess {
+    using value_type=Label;
+    cv::Mat_<Label>& data;
+    Label* linear;
+    explicit MatGridAccess(cv::Mat_<Label>& m):data(m),linear(m.isContinuous()?m.template ptr<Label>():nullptr){}
+    int rows()const{return data.rows;} int cols()const{return data.cols;}
+    size_t total()const{return data.total();}
+    Label get(int i)const{return linear?linear[i]:data(i/data.cols,i%data.cols);}
+    void set(int i,Label v){if(linear)linear[i]=v;else data(i/data.cols,i%data.cols)=v;}
+    bool finalized(int i)const{return get(i)>0;}
+    template<class Fn>void forSeeds(Fn fn){
+        for(int y=0;y<rows();++y)for(int x=0;x<cols();++x)
+            if(auto l=get(y*cols()+x);l>0)fn(y,x,l);
+    }
+};
+
+template<class Label,class Distance,class Area>
+inline void growByPathClearance(cv::Mat_<Label>& labels,const Area& area,const Distance& dist){
+    MatGridAccess<Label> grid(labels);
+    growOnGrid(grid,area,dist);
 }
 
 } // namespace clearance_growth

@@ -332,4 +332,47 @@ private:
     CoreScratch scratch_;
     cv::Mat1b stripe_;
 };
+// A synthetic area (e.g. pixels owned by one zone) can be evaluated from
+// a label source only for each halo window. This avoids a bounding-box-sized
+// binary mask merely to decide whether a secondary split has enough cores.
+template<class Fill>
+class SourceCoreRows {
+public:
+    SourceCoreRows(const Field& field,cv::Rect global,Fill fill,
+                   int steps,double ratio,int tileSide=1024)
+      : field_(field),global_(global),fill_(std::move(fill)),steps_(steps),ratio_(ratio),
+        side_(tileSide),kernel_(cv::getStructuringElement(cv::MORPH_ELLIPSE,{5,5})) {
+        CV_Assert(global.width>0&&global.height>0&&steps>0&&tileSide>0);
+    }
+    const uchar* row(int y) {
+        CV_Assert(y>=0&&y<global_.height);
+        if(stripe_.empty()||y<top_||y>=top_+stripe_.rows){
+            top_=(y/side_)*side_;
+            const int height=std::min(side_,global_.height-top_);
+            stripe_.create(height,global_.width);
+            for(int x=0;x<global_.width;x+=side_){
+                const cv::Rect tile(x,top_,std::min(side_,global_.width-x),height);
+                const int halo=steps_*2;
+                const int x0=std::max(0,tile.x-halo),y0=std::max(0,tile.y-halo);
+                const int x1=std::min(global_.width,tile.br().x+halo);
+                const int y1=std::min(global_.height,tile.br().y+halo);
+                const cv::Rect window(x0,y0,x1-x0,y1-y0);
+                fill_(window,local_);
+                CV_Assert(local_.size()==window.size()&&local_.type()==CV_8UC1);
+                coreTile(field_,cv::Rect(global_.tl()+window.tl(),window.size()),
+                         local_,tile-window.tl(),steps_,ratio_,kernel_,scratch_,
+                         stripe_(cv::Rect(x,0,tile.width,height)));
+            }
+        }
+        return stripe_.ptr<uchar>(y-top_);
+    }
+private:
+    const Field& field_;
+    cv::Rect global_; Fill fill_;
+    int steps_;double ratio_;int side_,top_=-1;
+    cv::Mat kernel_;
+    CoreScratch scratch_;
+    cv::Mat1b stripe_,local_;
+};
+
 } // namespace compact_distance

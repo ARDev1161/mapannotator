@@ -138,6 +138,12 @@ if(BUILD_TESTING)
     add_executable(test_indexed_frontier quality/test_indexed_frontier.cpp)
     target_link_libraries(test_indexed_frontier PRIVATE ${OpenCV_LIBS})
     add_test(NAME indexed_frontier COMMAND test_indexed_frontier)
+    add_executable(test_hybrid_labels quality/test_hybrid_labels.cpp)
+    target_link_libraries(test_hybrid_labels PRIVATE ${OpenCV_LIBS})
+    add_test(NAME hybrid_labels COMMAND test_hybrid_labels)
+    add_executable(test_packed_area quality/test_packed_area.cpp)
+    target_link_libraries(test_packed_area PRIVATE ${OpenCV_LIBS})
+    add_test(NAME packed_area COMMAND test_packed_area)
     add_executable(test_label_capacity quality/test_label_capacity.cpp
         ${ZONEGRAPH_SRC} ${PREPARING_SRC} ${SEGMENTATION_SRC} ${PDDL_SRC}
         ${ZONE_FILTERS_SRC} map_processing.cpp)

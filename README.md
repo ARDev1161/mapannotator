@@ -396,6 +396,25 @@ usual PNG by default; set `diagnostics: {overlay: false}` for memory-only
 processing or large maps. No diagnostic image is required for segmentation.
 
 
+### Adaptive working labels and occupancy mask
+
+During clearance growth, normal-size maps use contiguous labels. For maps
+with at least 16,777,216 cells, the node automatically uses a lossless
+blockwise run-length label store: untouched blocks require only an index,
+active blocks may use dense 16-bit labels, and completed blocks are
+compressed into constant/RLE intervals. The priority queue still compares
+the original per-pixel path clearance, depth, zone ID, and pixel index.
+A capacity overflow falls back to the exact 32-bit implementation.
+For benchmarking or deployment, set `MAPANNOTATOR_HYBRID_LABELS=1` to force
+the hybrid store or `MAPANNOTATOR_HYBRID_LABELS=0` to keep the contiguous path.
+
+Secondary splitting tests its seed components via bounded halo windows
+before materializing a large zone mask. In the standalone headless CLI,
+when diagnostic overlay, zone filters and tracking are all disabled,
+a large working occupancy raster is also packed into one bit per cell
+after the exact distance transform; the owned dense raster is then freed.
+The ROS input path retains its existing message and mask interface.
+
 ### Compact distance field
 
 The precise Euclidean distance field uses 128 by 128 storage tiles.

@@ -221,15 +221,31 @@ int main(int argc, char** argv) try
         raw.release();
     }
 #endif
+    cv::Size segmentationSize=rank.size();
     if (detached) {
         cropInfo = detached->crop;
         rank = std::move(detached->rank);
+        segmentationSize=rank.size();
         labels = std::move(detached->labels);
         zones = std::move(detached->zones);
 #if defined(SHOW_DEBUG_IMAGES) || defined(MAPANNOTATOR_QUALITY_TRACE)
         rank.convertTo(out, CV_8U, 255);
 #endif
     } else {
+#if defined(MAPANNOTATOR_QUALITY_TRACE)
+        // Test the packed algorithm even when quality instrumentation keeps
+        // the original rank for its independent raster/graph observations.
+        if (std::getenv("MAPANNOTATOR_TEST_PACKED"))
+            zones=segmentByNormalizedClearancePacked(cv::Mat1b(rank),labels,segParams);
+        else
+#endif
+#if !defined(MAPANNOTATOR_QUALITY_TRACE) && !defined(SHOW_DEBUG_IMAGES)
+        if (!overlay && zoneFilters.empty() && !snapshot && rank.total()>=1024U*1024U) {
+            cv::Mat1b owned=rank;
+            rank.release();
+            zones=segmentByNormalizedClearancePacked(std::move(owned),labels,segParams);
+        } else
+#endif
         zones = segmentByNormalizedClearance(rank, labels, segParams);
     }
     if (!zoneFilters.empty()) {
@@ -240,7 +256,7 @@ int main(int argc, char** argv) try
             std::cout << "[info] zone " << r.label << " removed by " << r.filter << ": " << r.why << std::endl;
     }
     mapInfo = map_geometry::alignedCrop(mapInfo, alignmentAngle,
-                                       {cropInfo.left, cropInfo.top, rank.cols, rank.rows});
+                                       {cropInfo.left, cropInfo.top, segmentationSize.width, segmentationSize.height});
 
     if (snapshot && alignmentAngle == 0.0 &&
         tracking::recoverEnclosures(raw, (raw > 65) & (raw < 250), mapInfo.resolution,
