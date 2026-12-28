@@ -30,22 +30,32 @@ public:
     // must then use their usual exact dense CCL implementation.
     static std::optional<Components> build(const cv::Mat1b &mask, int connectivity,
                                             size_t limit = 0) {
+        return buildRows(mask.size(), connectivity,
+                         [&](int y) { return mask.ptr<unsigned char>(y); }, limit);
+    }
+
+    // Sequential row providers may generate a bounded stripe on demand,
+    // eliminating the dense binary input raster completely.
+    template<class Row>
+    static std::optional<Components> buildRows(cv::Size size, int connectivity,
+                                                Row rowAt, size_t limit = 0) {
         CV_Assert(connectivity == 4 || connectivity == 8);
-        if (mask.total() > static_cast<size_t>(std::numeric_limits<int>::max()))
+        const size_t total = size_t(size.width)*size.height;
+        if (total > static_cast<size_t>(std::numeric_limits<int>::max()))
             return std::nullopt;
-        if (!limit) limit = mask.total() * sizeof(int);
+        if (!limit) limit = total * sizeof(int);
         Components out;
         const int padding = connectivity == 8 ? 1 : 0;
         int prevBegin = 0, prevEnd = 0;
-        for (int y = 0; y < mask.rows; ++y) {
-            const auto *row = mask.ptr<unsigned char>(y);
+        for (int y = 0; y < size.height; ++y) {
+            const auto *row = rowAt(y);
             const int curBegin = static_cast<int>(out.runs_.size());
             int prev = prevBegin;
-            for (int x = 0; x < mask.cols;) {
-                while (x < mask.cols && !row[x]) ++x;
-                if (x == mask.cols) break;
+            for (int x = 0; x < size.width;) {
+                while (x < size.width && !row[x]) ++x;
+                if (x == size.width) break;
                 const int begin = x++;
-                while (x < mask.cols && row[x]) ++x;
+                while (x < size.width && row[x]) ++x;
                 const int idx = static_cast<int>(out.runs_.size());
                 if (!reserveOne(out.runs_, limit)) return std::nullopt;
                 out.runs_.push_back({y, begin, x, idx, -1});
@@ -68,7 +78,7 @@ public:
         if (out.storageBytes() > limit || componentBytes > limit - out.storageBytes())
             return std::nullopt;
         out.components_.reserve(roots);
-        const int orderWidth = connectivity == 8 ? (mask.cols + 1) / 2 : mask.cols;
+        const int orderWidth = connectivity == 8 ? (size.width + 1) / 2 : size.width;
         const int scale = connectivity == 8 ? 2 : 1;
         for (int i = 0; i < static_cast<int>(out.runs_.size()); ++i) {
             auto &r = out.runs_[i];

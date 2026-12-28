@@ -379,6 +379,26 @@ void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
 //--------------------------------------------------------------------------
 namespace {
 struct LabelCapacityExceeded {};
+
+static std::optional<run_components::Components>
+buildCoreComponents(const compact_distance::Field& dist, cv::Rect global,
+                    const cv::Mat1b& area, int steps, double ratio, cv::Mat1b& fallback) {
+    if (area.total() < 1024U * 1024U) {
+        fallback = compact_distance::coreMask(dist, global, area, steps, ratio);
+        auto cc = run_components::Components::build(fallback, 8);
+        if (cc) fallback.release();
+        return cc;
+    }
+    {
+        compact_distance::CoreRows rows(dist, global, area, steps, ratio);
+        auto cc = run_components::Components::buildRows(area.size(), 8,
+                                                       [&](int y) { return rows.row(y); });
+        if (cc) return cc;
+    }
+    fallback = compact_distance::coreMask(dist, global, area, steps, ratio);
+    return std::nullopt;
+}
+
 template<class Label>
 std::vector<ZoneMask>
 segmentWithLabelType(const cv::Mat1b &srcBinary, LabelsInfo &labels,
@@ -399,13 +419,13 @@ segmentWithLabelType(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   cv::Mat_<Label> lab;
   {
     const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
-    const cv::Mat1b core = compact_distance::coreMask(dist, cv::Rect(0,0,cols,rows),
-                                                      freeMask, steps, params.clearanceCutRatio);
+    const cv::Rect whole(0,0,cols,rows);
     const int minCorePx = std::max(1, static_cast<int>(std::lround(params.minCoreAreaM2 / px2)));
-    if (auto cc = run_components::Components::build(core, 8)) {
+    cv::Mat1b core;
+    if (auto cc = buildCoreComponents(dist, whole, freeMask, steps, params.clearanceCutRatio, core)) {
       // Preserve the exact OpenCV component order, but write accepted cores
       // directly into the growth raster without native CCL scratch.
-      lab = cv::Mat_<Label>::zeros(core.size());
+      lab = cv::Mat_<Label>::zeros(freeMask.size());
       for (int c = 0; c < int(cc->components().size()); ++c)
         if (cc->components()[c].area >= minCorePx)
           cc->paint(lab, c, allocateLabel());
@@ -564,12 +584,12 @@ segmentWithLabelType(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       cv::Mat1i part;
       int nparts = 0;
       {
-        const cv::Mat1b subRoi = compact_distance::coreMask(dist, roi, zoneRoi,
-                                                           splitSteps, params.clearanceCutRatio);
-        if (auto cc = run_components::Components::build(subRoi, 8)) {
+        cv::Mat1b subRoi;
+        if (auto cc = buildCoreComponents(dist, roi, zoneRoi,
+                                          splitSteps, params.clearanceCutRatio, subRoi)) {
           for (const auto &c : cc->components()) if (c.area >= subCorePx) ++nparts;
           if (nparts < 2) continue;
-          part = cv::Mat1i::zeros(subRoi.size());
+          part = cv::Mat1i::zeros(zoneRoi.size());
           int label = 0;
           for (int c = 0; c < int(cc->components().size()); ++c)
             if (cc->components()[c].area >= subCorePx) cc->paint(part, c, ++label);

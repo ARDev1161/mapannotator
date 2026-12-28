@@ -231,55 +231,105 @@ struct View {
 
 // A radius-2 structuring element can propagate through at most 2*steps
 // pixels in each coordinate. The exact halo guarantees no artificial seam.
+struct CoreScratch {
+    cv::Mat1b wall;
+    cv::Mat1w w16,grown16,d16;
+    cv::Mat1f w32,grown32;
+};
+
+inline void coreTile(const Field& field,cv::Rect global,const cv::Mat1b& area,
+                     cv::Rect tile,int steps,double ratio,const cv::Mat& kernel,
+                     CoreScratch& scratch,cv::Mat1b output) {
+    CV_Assert(output.size()==tile.size());
+    const int halo=steps*2;
+    auto& wall=scratch.wall;
+    auto& w16=scratch.w16;auto& grown16=scratch.grown16;auto& d16=scratch.d16;
+    auto& w32=scratch.w32;auto& grown32=scratch.grown32;
+    const int x0=std::max(0,tile.x-halo),y0=std::max(0,tile.y-halo);
+    const int x1=std::min(area.cols,tile.br().x+halo),y1=std::min(area.rows,tile.br().y+halo);
+    const cv::Rect window(x0,y0,x1-x0,y1-y0);
+    cv::compare(area(window),0,wall,cv::CMP_EQ);
+    const cv::Rect inner=tile-window.tl();
+    if(field.materializeSquared(window+global.tl(),w16)){
+        // Maxima are monotone under squaring, so integer dilation yields
+        // exactly the same winning distance value. Decode only when
+        // applying the original floating-point threshold.
+        w16.setTo(0,wall);
+        for(int i=0;i<steps;++i){
+            cv::dilate(w16,grown16,kernel);grown16.setTo(0,wall);std::swap(w16,grown16);
+        }
+        CV_Assert(field.materializeSquared(tile+global.tl(),d16));
+        const auto& lut=roots();
+        for(int row=0;row<tile.height;++row){
+            const auto* a=area.ptr<uchar>(tile.y+row)+tile.x;
+            const auto* d=d16.ptr<uint16_t>(row);
+            const auto* maxima=w16.ptr<uint16_t>(inner.y+row)+inner.x;
+            auto* out=output.ptr<uchar>(row);
+            for(int col=0;col<tile.width;++col)
+                out[col]=(a[col]&&d[col]>4&&maxima[col]>0&&lut[d[col]]>ratio*lut[maxima[col]])?255:0;
+        }
+    }else{
+        w32=field.materialize(window+global.tl());w32.setTo(0.f,wall);
+        for(int i=0;i<steps;++i){
+            cv::dilate(w32,grown32,kernel);grown32.setTo(0.f,wall);std::swap(w32,grown32);
+        }
+        cv::Mat1f orig=field.materialize(tile+global.tl());
+        for(int row=0;row<tile.height;++row){
+            const auto* a=area.ptr<uchar>(tile.y+row)+tile.x;
+            const auto* d=orig.ptr<float>(row);
+            const auto* maxima=w32.ptr<float>(inner.y+row)+inner.x;
+            auto* out=output.ptr<uchar>(row);
+            for(int col=0;col<tile.width;++col)
+                out[col]=(a[col]&&d[col]>2.f&&maxima[col]>0.f&&d[col]>ratio*maxima[col])?255:0;
+        }
+    }
+}
+
 inline cv::Mat1b coreMask(const Field& field,cv::Rect global,const cv::Mat1b& area,
                          int steps,double ratio,int tileSide=1024){
     CV_Assert(area.size()==global.size()&&steps>0&&tileSide>0);
-    cv::Mat1b core(area.size(),uchar(0)),wall;
+    cv::Mat1b core(area.size());
     const auto kernel=cv::getStructuringElement(cv::MORPH_ELLIPSE,{5,5});
-    const int halo=steps*2;
-    cv::Mat1w w16,grown16,d16;
-    cv::Mat1f w32,grown32;
+    CoreScratch scratch;
     for(int y=0;y<area.rows;y+=tileSide)for(int x=0;x<area.cols;x+=tileSide){
         const cv::Rect tile(x,y,std::min(tileSide,area.cols-x),std::min(tileSide,area.rows-y));
-        const int x0=std::max(0,x-halo),y0=std::max(0,y-halo);
-        const int x1=std::min(area.cols,tile.br().x+halo),y1=std::min(area.rows,tile.br().y+halo);
-        const cv::Rect window(x0,y0,x1-x0,y1-y0);
-        cv::compare(area(window),0,wall,cv::CMP_EQ);
-        const cv::Rect inner=tile-window.tl();
-        if(field.materializeSquared(window+global.tl(),w16)){
-            // Maxima are monotone under squaring, so integer dilation yields
-            // exactly the same winning distance value. Decode only when
-            // applying the original floating-point threshold.
-            w16.setTo(0,wall);
-            for(int i=0;i<steps;++i){
-                cv::dilate(w16,grown16,kernel);grown16.setTo(0,wall);std::swap(w16,grown16);
-            }
-            CV_Assert(field.materializeSquared(tile+global.tl(),d16));
-            const auto& lut=roots();
-            for(int row=0;row<tile.height;++row){
-                const auto* a=area.ptr<uchar>(tile.y+row)+tile.x;
-                const auto* d=d16.ptr<uint16_t>(row);
-                const auto* maxima=w16.ptr<uint16_t>(inner.y+row)+inner.x;
-                auto* out=core.ptr<uchar>(tile.y+row)+tile.x;
-                for(int col=0;col<tile.width;++col)
-                    out[col]=(a[col]&&d[col]>4&&maxima[col]>0&&lut[d[col]]>ratio*lut[maxima[col]])?255:0;
-            }
-        }else{
-            w32=field.materialize(window+global.tl());w32.setTo(0.f,wall);
-            for(int i=0;i<steps;++i){
-                cv::dilate(w32,grown32,kernel);grown32.setTo(0.f,wall);std::swap(w32,grown32);
-            }
-            cv::Mat1f orig=field.materialize(tile+global.tl());
-            for(int row=0;row<tile.height;++row){
-                const auto* a=area.ptr<uchar>(tile.y+row)+tile.x;
-                const auto* d=orig.ptr<float>(row);
-                const auto* maxima=w32.ptr<float>(inner.y+row)+inner.x;
-                auto* out=core.ptr<uchar>(tile.y+row)+tile.x;
-                for(int col=0;col<tile.width;++col)
-                    out[col]=(a[col]&&d[col]>2.f&&maxima[col]>0.f&&d[col]>ratio*maxima[col])?255:0;
-            }
-        }
+        coreTile(field,global,area,tile,steps,ratio,kernel,scratch,core(tile));
     }
     return core;
 }
+
+// Bounded horizontal stripe, generated with the original full-map halo.
+// Row consumers must advance sequentially and consume the pointer before
+// requesting a row in the next stripe. Never keep the entire core mask.
+class CoreRows {
+public:
+    CoreRows(const Field& field,cv::Rect global,const cv::Mat1b& area,
+             int steps,double ratio,int tileSide=1024)
+      : field_(field),global_(global),area_(area),steps_(steps),ratio_(ratio),
+        side_(tileSide),kernel_(cv::getStructuringElement(cv::MORPH_ELLIPSE,{5,5})) {
+        CV_Assert(area.size()==global.size()&&steps>0&&tileSide>0);
+    }
+    const uchar* row(int y) {
+        CV_Assert(y>=0&&y<area_.rows);
+        if(stripe_.empty()||y<top_||y>=top_+stripe_.rows){
+            top_=(y/side_)*side_;
+            const int height=std::min(side_,area_.rows-top_);
+            stripe_.create(height,area_.cols);
+            for(int x=0;x<area_.cols;x+=side_){
+                const cv::Rect tile(x,top_,std::min(side_,area_.cols-x),height);
+                coreTile(field_,global_,area_,tile,steps_,ratio_,kernel_,scratch_,
+                         stripe_(cv::Rect(x,0,tile.width,height)));
+            }
+        }
+        return stripe_.ptr<uchar>(y-top_);
+    }
+private:
+    const Field& field_;
+    cv::Rect global_;
+    const cv::Mat1b& area_;
+    int steps_;double ratio_;int side_,top_=-1;
+    cv::Mat kernel_;
+    CoreScratch scratch_;
+    cv::Mat1b stripe_;
+};
 } // namespace compact_distance

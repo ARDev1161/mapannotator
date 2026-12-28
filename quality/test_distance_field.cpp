@@ -1,4 +1,5 @@
 #include "../segmentation/compact_distance.hpp"
+#include "../segmentation/run_components.hpp"
 #include <opencv2/imgproc.hpp>
 #include <random>
 #include <stdexcept>
@@ -37,6 +38,16 @@ int main() {
         int steps=1+rng()%12;
         auto core=compact_distance::coreMask(d,roi,area,steps,.6,64);
         equal(core,referenceCore(baseline(roi),area,steps,.6),"tile core differs");
+        compact_distance::CoreRows striped(d,roi,area,steps,.6,64);
+        auto cc=run_components::Components::buildRows(area.size(),8,
+            [&](int y){return striped.row(y);},std::numeric_limits<size_t>::max()/2);
+        if(!cc)throw std::runtime_error("forced row components refused");
+        cv::Mat1i denseLabels;
+        const int n=cv::connectedComponents(core,denseLabels,8);
+        cv::Mat1i painted(area.size(),0);
+        if(size_t(n)!=cc->components().size()+1)throw std::runtime_error("row count differs");
+        for(int c=0;c<n-1;++c)cc->paint(painted,c,c+1);
+        equal(painted,denseLabels,"streamed core component raster differs");
     }
-    std::cout<<"300 random/large exact EDT/crop/core comparisons\n";
+    std::cout<<"300 random/large exact EDT/crop/core/streamed component comparisons\n";
 }
