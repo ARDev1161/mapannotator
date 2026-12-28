@@ -1,5 +1,6 @@
 #include "mappreprocessing.hpp"
 #include "tiled_unknown.hpp"
+#include "../segmentation/run_components.hpp"
 
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -444,7 +445,14 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     // Area filtering acts on a segmentation-only mask. Cropping can sever
     // small fragments from a large observed wall, so retain their provenance.
     cv::Mat originalCropObstacles = compOutMinSizePx > 0 ? rank : cv::Mat();
-    rank = Segmentation::removeSmallConnectedComponents(rank, "fixed", compOutMinSizePx, 4, false);
+    // Keep one compact component index for both the initial area filter
+    // and the later shape/provenance check instead of relabeling the raster.
+    std::optional<run_components::Components> cropComponents;
+    if (compOutMinSizePx > 0)
+        cropComponents = run_components::Components::build(cv::Mat1b(originalCropObstacles), 4);
+    rank = cropComponents
+        ? cv::Mat(run_components::filter(*cropComponents, rank.size(), compOutMinSizePx))
+        : Segmentation::removeSmallConnectedComponents(rank, "fixed", compOutMinSizePx, 4, false);
     if (compOutMinSizePx > 0 && (cropInfo.left || cropInfo.right || cropInfo.top || cropInfo.bottom)) {
         cv::Mat observedOccupied;
         cv::compare(raw, 190, observedOccupied, cv::CMP_LE);
@@ -462,19 +470,27 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
     // furniture is ambiguous; this is a structural geometry heuristic.
     if (compOutMinSizePx > 0) {
         cv::Mat labels, stats, centroids;
-        const int n = cv::connectedComponentsWithStats(originalCropObstacles, labels, stats, centroids, 4, CV_32S);
+        const int n = cropComponents
+            ? int(cropComponents->components().size()) + 1
+            : cv::connectedComponentsWithStats(originalCropObstacles, labels, stats, centroids, 4, CV_32S);
         const double minSpanPx = std::sqrt(config.compOutMinAreaM2) / mapResolution;
         const cv::Rect crop(cropInfo.left, cropInfo.top, rank.cols, rank.rows);
-        const cv::Mat observed = raw(crop) <= 190;
+        const cv::Mat observed = raw(crop); // read-only ROI, threshold locally
         for (int i = 1; i < n; ++i) {
-            const int a = stats.at<int>(i, cv::CC_STAT_AREA);
+            const int a = cropComponents ? cropComponents->components()[i-1].area
+                                         : stats.at<int>(i, cv::CC_STAT_AREA);
             if (a >= compOutMinSizePx) continue;
-            const cv::Rect box(stats.at<int>(i, cv::CC_STAT_LEFT), stats.at<int>(i, cv::CC_STAT_TOP),
-                               stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT));
+            const cv::Rect box = cropComponents ? cropComponents->components()[i-1].bounds
+                : cv::Rect(stats.at<int>(i, cv::CC_STAT_LEFT), stats.at<int>(i, cv::CC_STAT_TOP),
+                           stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT));
             if (std::hypot(box.width, box.height) < minSpanPx) continue;
-            const cv::Mat component = labels(box) == i;
+            cv::Mat1b component;
+            if (cropComponents) {
+                component = cv::Mat1b(box.size(), uchar(0));
+                cropComponents->paint(component, i-1, uchar(255), box.tl());
+            } else component = labels(box) == i;
             if (cv::countNonZero(component & rank(box)) != 0) continue;
-            if (cv::countNonZero(component & observed(box)) != a) continue;
+            if (cv::countNonZero(component & (observed(box) <= 190)) != a) continue;
             std::vector<cv::Point> points;
             cv::findNonZero(component, points);
             const auto size = cv::minAreaRect(points).size;
@@ -490,6 +506,7 @@ std::pair<cv::Mat, Segmentation::CropInfo> MapPreprocessing::generateDenoisedAlo
             if (span >= 8.0 * maxD) rank(box).setTo(255, component);
         }
     }
+    cropComponents.reset();
     originalCropObstacles.release();
     // Инвертируем снова.
     cv::bitwise_not(rank, rank);

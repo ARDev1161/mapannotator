@@ -1,4 +1,5 @@
 #include "segmentation.hpp"
+#include "run_components.hpp"
 #include <stdexcept>
 #include <algorithm>
 
@@ -179,6 +180,19 @@ cv::Mat Segmentation::removeSmallConnectedComponents(const cv::Mat& src, const s
         src.convertTo(src_uint8, CV_8U, 255.0);
     else
         src_uint8 = src;
+
+    // Fixed-area filtering only needs component areas and runs, not a dense
+    // label raster. Zero/single-pixel thresholds are exactly a nonzero test.
+    if (method == "fixed" && src.type() == CV_8U && !src.empty() &&
+        (connectivity == 4 || connectivity == 8)) {
+        if (min_size <= 1) {
+            cv::Mat1b result;
+            cv::compare(src_uint8, 0, result, cv::CMP_NE);
+            return result;
+        }
+        if (auto components = run_components::Components::build(cv::Mat1b(src_uint8), connectivity))
+            return run_components::filter(*components, src_uint8.size(), min_size);
+    }
 
     // Находим связанные компоненты
     cv::Mat labels, stats, centroids;
