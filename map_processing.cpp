@@ -985,21 +985,32 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     }
     for (int zid : big) {
       const cv::Mat1b zone = lab == zid;
+      // The full-map dilation is masked back to the zone after every step.
+      // Outside this bounding rectangle all values would stay zero, so the
+      // same nonnegative maximum can be computed on the isolated ROI.
+      const cv::Rect roi = cv::boundingRect(zone);
+      if (roi.empty()) continue;
+      const cv::Mat1b zoneRoi = zone(roi);
+      const cv::Mat1f distRoi = dist(roi);
+      const cv::Mat1b outside = zoneRoi == 0;
       cv::Mat Wz, g;
-      dist.copyTo(Wz);
-      Wz.setTo(0.0f, zone == 0);
+      distRoi.copyTo(Wz);
+      Wz.setTo(0.0f, outside);
       for (int i = 0; i < splitSteps; ++i) {
         cv::dilate(Wz, g, kernel);
         cv::max(Wz, g, Wz);
-        Wz.setTo(0.0f, zone == 0);
+        Wz.setTo(0.0f, outside);
       }
       const cv::Mat1f Wzf = Wz;
+      // Retain the full-size seed mask for identical connected-component
+      // ordering and all subsequent existing logic.
       cv::Mat1b sub(rows, cols, uchar(0));
-      for (int y = 0; y < rows; ++y)
-        for (int x = 0; x < cols; ++x)
-          if (zone(y, x) && dist(y, x) > 2.0f && Wzf(y, x) > 0.0f &&
-              dist(y, x) > params.clearanceCutRatio * Wzf(y, x))
-            sub(y, x) = 255;
+      cv::Mat1b subRoi = sub(roi);
+      for (int y = 0; y < roi.height; ++y)
+        for (int x = 0; x < roi.width; ++x)
+          if (zoneRoi(y, x) && distRoi(y, x) > 2.0f && Wzf(y, x) > 0.0f &&
+              distRoi(y, x) > params.clearanceCutRatio * Wzf(y, x))
+            subRoi(y, x) = 255;
       cv::Mat sl, sst, sc;
       const int ns = connectedComponentsWithStatsST(sub, sl, sst, sc, 8, CV_32S);
       cv::Mat1i part(rows, cols, 0);
