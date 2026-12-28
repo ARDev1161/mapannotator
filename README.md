@@ -15,6 +15,10 @@ that consumes `nav_msgs/OccupancyGrid` messages.
 - A ROS 2 node that publishes PDDL, structured zone JSON, and optional
   segmentation previews.
 
+The [optimization results](./docs/optimization-results.pdf) report compares the
+pre-optimization main branch with v0.1.0 on 150 maps, including per-map CPU time
+and peak resident memory.
+
 ## Usage
 
 ### Standalone CLI (without ROS 2)
