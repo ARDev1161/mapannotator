@@ -171,7 +171,7 @@ int main(int argc, char** argv) try
         seedClearancePx = seedClearanceMeters / mapInfo.resolution;
 
     // imread(IMREAD_GRAYSCALE) already returns an 8-bit raster.
-    const cv::Mat raw8u = raw;
+    cv::Mat raw8u = raw; // read-only alias; release header once consumers finish
 
     // выравнивание карты(поворот)
     cv::Mat aligned;
@@ -212,6 +212,15 @@ int main(int argc, char** argv) try
     auto detached = disconnected_rooms::recover(raw8u, cv::Mat1b{}, rank,
               {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
               mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams, true);
+#if !defined(MAPANNOTATOR_QUALITY_TRACE) && !defined(SHOW_DEBUG_IMAGES)
+    // Segmentation itself uses only rank. Keep source pixels only for
+    // requested visual output, geometry filters or tracking recovery.
+    if (!overlay && zoneFilters.empty() && !snapshot) {
+        aligned.release();
+        raw8u.release();
+        raw.release();
+    }
+#endif
     if (detached) {
         cropInfo = detached->crop;
         rank = std::move(detached->rank);
