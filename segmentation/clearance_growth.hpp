@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <vector>
 #include <limits>
+#include <type_traits>
 #include <opencv2/core.hpp>
 
 namespace clearance_growth {
@@ -12,9 +13,11 @@ namespace clearance_growth {
 // At equal bottleneck, the shorter path since the last decrease wins. This
 // prevents a front from gaining priority again just beyond a narrow saddle.
 // No new seeds, masks or post-processing: only the existing frontier queue.
-template<class Distance>
-inline void growByPathClearance(cv::Mat1i &labels, const cv::Mat1b &area,
+template<class Label, class Distance>
+inline void growByPathClearance(cv::Mat_<Label> &labels, const cv::Mat1b &area,
                                 const Distance &dist) {
+    static_assert(std::is_same_v<Label, int> || std::is_same_v<Label, short>);
+    constexpr bool narrow = std::is_same_v<Label, short>;
     const int rows = labels.rows, cols = labels.cols;
     CV_Assert(area.size() == labels.size() && dist.size() == labels.size());
     CV_Assert(labels.total() <= static_cast<size_t>(std::numeric_limits<int>::max()));
@@ -32,16 +35,47 @@ inline void growByPathClearance(cv::Mat1i &labels, const cv::Mat1b &area,
             return idx > o.idx;
         }
     };
-    // The raster is private to this flood. Zero is an unseen cell, a negative
-    // value is -(heap index + 1) for a pending cell, a positive value is a
-    // final zone label. This avoids an extra full-map position array.
+    // Zero = unseen, positive = assigned. Wide labels retain a negative
+    // heap index directly. Narrow labels instead retain a negative slot
+    // into a small per-chunk index table, limited by the chunk's cell count.
+    // Slots are reused as fronts advance; no raster-sized heap index array.
+    constexpr int chunkShift = 14;
+    constexpr int chunkSize = 1 << chunkShift;
+    struct Chunk {
+        std::vector<int> positions;
+        int free = -1, used = 0;
+        int allocate() {
+            ++used;
+            if (free >= 0) {
+                int id = free;
+                free = positions[id];
+                return id;
+            }
+            CV_Assert(positions.size() < chunkSize);
+            positions.push_back(-1);
+            return int(positions.size()) - 1;
+        }
+        void release(int id) {
+            positions[id] = free; free = id;
+            if (--used == 0 && positions.capacity() > 256) {
+                std::vector<int>().swap(positions);
+                free = -1;
+            }
+        }
+    };
+    std::vector<Chunk> chunks;
+    if constexpr (narrow) chunks.resize((labels.total() + chunkSize - 1) / chunkSize);
     std::vector<Item> frontier;
-    int *linear = labels.isContinuous() ? labels.ptr<int>() : nullptr;
-    auto at = [&](int idx) -> int & {
+    Label *linear = labels.isContinuous() ? labels.template ptr<Label>() : nullptr;
+    auto at = [&](int idx) -> Label & {
         return linear ? linear[idx] : labels(idx / cols, idx % cols);
     };
     auto index = [&](size_t i) {
-        at(frontier[i].idx) = -static_cast<int>(i + 1);
+        const int idx = frontier[i].idx;
+        if constexpr (narrow) {
+            const int slot = -int(at(idx)) - 1;
+            chunks[idx >> chunkShift].positions[slot] = int(i);
+        } else at(idx) = -static_cast<int>(i + 1);
     };
     auto siftUp = [&](size_t pos) {
         Item item = frontier[pos];
@@ -59,10 +93,16 @@ inline void growByPathClearance(cv::Mat1i &labels, const cv::Mat1b &area,
         const int existing = at(item.idx);
         if (existing > 0) return;
         if (existing == 0) {
+            if constexpr (narrow) {
+                const int slot = chunks[item.idx >> chunkShift].allocate();
+                at(item.idx) = static_cast<Label>(-slot - 1);
+            }
             frontier.push_back(item);
             siftUp(frontier.size() - 1);
         } else {
-            const size_t pos = static_cast<size_t>(-existing - 1);
+            const size_t pos = narrow
+                ? static_cast<size_t>(chunks[item.idx >> chunkShift].positions[-existing - 1])
+                : static_cast<size_t>(-existing - 1);
             if (frontier[pos] < item) {
                 frontier[pos] = item;
                 siftUp(pos);
@@ -88,7 +128,9 @@ inline void growByPathClearance(cv::Mat1i &labels, const cv::Mat1b &area,
             index(pos);
         }
         // Final assignment cannot be superseded by a worse offer.
-        at(result.idx) = result.label;
+        if constexpr (narrow)
+            chunks[result.idx >> chunkShift].release(-int(at(result.idx)) - 1);
+        at(result.idx) = static_cast<Label>(result.label);
         return result;
     };
     auto enqueue = [&](int y, int x, int label, float capacity, float depth) {

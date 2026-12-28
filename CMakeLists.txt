@@ -135,6 +135,11 @@ if(BUILD_TESTING)
     add_executable(test_indexed_frontier quality/test_indexed_frontier.cpp)
     target_link_libraries(test_indexed_frontier PRIVATE ${OpenCV_LIBS})
     add_test(NAME indexed_frontier COMMAND test_indexed_frontier)
+    add_executable(test_label_capacity quality/test_label_capacity.cpp
+        ${ZONEGRAPH_SRC} ${PREPARING_SRC} ${SEGMENTATION_SRC} ${PDDL_SRC}
+        ${ZONE_FILTERS_SRC} map_processing.cpp)
+    target_link_libraries(test_label_capacity PRIVATE ${OpenCV_LIBS} yaml-cpp)
+    add_test(NAME label_capacity COMMAND test_label_capacity)
     add_executable(test_clearance_growth quality/test_clearance_growth.cpp)
     target_link_libraries(test_clearance_growth PRIVATE ${OpenCV_LIBS})
     add_test(NAME clearance_growth COMMAND test_clearance_growth)

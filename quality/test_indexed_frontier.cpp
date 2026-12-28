@@ -82,6 +82,25 @@ int main() {
         old_clearance_growth::growByPathClearance(old,area,dist);
         clearance_growth::growByPathClearance(target,area,dist);
         CV_Assert(cv::norm(old,target,cv::NORM_INF)==0);
+        cv::Mat1s compactBacking(rows+2,cols+2,short(0));
+        cv::Mat1s compact=compactBacking(cv::Rect(1,1,cols,rows));
+        seed.convertTo(compact,CV_16S);
+        clearance_growth::growByPathClearance(compact,area,dist);
+        cv::Mat1i converted; compact.convertTo(converted,CV_32S);
+        CV_Assert(cv::norm(old,converted,cv::NORM_INF)==0);
     }
-    std::cout<<"1000 randomized reference comparisons exact, non-contiguous raster also tested\n";
+    // More than 32K simultaneous frontier cells and multiple chunks:
+    // the narrow raster must not encode global heap positions.
+    cv::Mat1b area(512,512,uchar(255));
+    cv::Mat1f dist(area.size(),1.f);
+    cv::Mat1i wide(area.size(),0);
+    for (int y=0;y<wide.rows;++y)
+        for (int x=0;x<wide.cols;++x)
+            if ((x+y)%2==0) wide(y,x)=1+(y+x)%127;
+    cv::Mat1s narrow;wide.convertTo(narrow,CV_16S);
+    clearance_growth::growByPathClearance(wide,area,dist);
+    clearance_growth::growByPathClearance(narrow,area,dist);
+    cv::Mat1i result; narrow.convertTo(result,CV_32S);
+    CV_Assert(cv::norm(wide,result,cv::NORM_INF)==0);
+    std::cout<<"1000 randomized reference comparisons exact for wide and narrow rasters; >32K concurrent frontier test passed\n";
 }

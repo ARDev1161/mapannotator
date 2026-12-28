@@ -11,6 +11,7 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <type_traits>
 
 #include "mapgraph/zone_graph_dot.hpp"
 #include "mapgraph/zone_graph_draw.hpp"
@@ -376,9 +377,12 @@ void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
 //--------------------------------------------------------------------------
 //  segmentByNormalizedClearance()
 //--------------------------------------------------------------------------
+namespace {
+struct LabelCapacityExceeded {};
+template<class Label>
 std::vector<ZoneMask>
-segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
-                             const SegmentationParams &params)
+segmentWithLabelType(const cv::Mat1b &srcBinary, LabelsInfo &labels,
+                     const SegmentationParams &params)
 {
   CV_Assert(!srcBinary.empty() && srcBinary.type() == CV_8UC1);
   const double res = params.resolution > 0.0 ? params.resolution : 0.05;
@@ -388,7 +392,11 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   const auto dist = compact_distance::Field::build(freeMask);
   const double px2 = res * res;
   int nextLabel = 0;
-  cv::Mat1i lab;
+  auto allocateLabel = [&]() -> Label {
+    if (nextLabel >= std::numeric_limits<Label>::max()) throw LabelCapacityExceeded{};
+    return static_cast<Label>(++nextLabel);
+  };
+  cv::Mat_<Label> lab;
   {
     const int steps = std::max(1, static_cast<int>(std::lround(params.clearanceWindowM / res / 2.0)));
     const cv::Mat1b core = compact_distance::coreMask(dist, cv::Rect(0,0,cols,rows),
@@ -397,20 +405,24 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     if (auto cc = run_components::Components::build(core, 8)) {
       // Preserve the exact OpenCV component order, but write accepted cores
       // directly into the growth raster without native CCL scratch.
-      lab = cv::Mat1i::zeros(core.size());
+      lab = cv::Mat_<Label>::zeros(core.size());
       for (int c = 0; c < int(cc->components().size()); ++c)
         if (cc->components()[c].area >= minCorePx)
-          cc->paint(lab, c, ++nextLabel);
+          cc->paint(lab, c, allocateLabel());
     } else {
       cv::Mat stats, centres;
-      const int nCore = connectedComponentsWithStatsST(core, lab, stats, centres, 8, CV_32S);
-      std::vector<int> remap(static_cast<size_t>(std::max(nCore, 1)), 0);
+      cv::Mat1i dense;
+      const int nCore = connectedComponentsWithStatsST(core, dense, stats, centres, 8, CV_32S);
+      std::vector<Label> remap(static_cast<size_t>(std::max(nCore, 1)), 0);
       for (int c = 1; c < nCore; ++c)
         if (stats.at<int>(c, cv::CC_STAT_AREA) >= minCorePx)
-          remap[c] = ++nextLabel;
+          remap[c] = allocateLabel();
+      if constexpr (std::is_same_v<Label,int>) lab = dense;
+      else lab.create(core.size());
       for (int y = 0; y < rows; ++y) {
-        int *row = lab.ptr<int>(y);
-        for (int x = 0; x < cols; ++x) row[x] = remap[row[x]];
+        const int *src = dense.ptr<int>(y);
+        auto *row = lab.template ptr<Label>(y);
+        for (int x = 0; x < cols; ++x) row[x] = remap[src[x]];
       }
     }
   }
@@ -452,7 +464,7 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     bool any = false;
     for (int y = 0; y < rows; ++y) {
       const auto *free = freeMask.ptr<uchar>(y);
-      const auto *labels = lab.ptr<int>(y);
+      const auto *labels = lab.template ptr<Label>(y);
       auto *dst = unreached.ptr<uchar>(y);
       for (int x = 0; x < cols; ++x) {
         dst[x] = free[x] && !labels[x] ? 255 : 0;
@@ -463,17 +475,17 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       if (auto cc = run_components::Components::build(unreached, 8)) {
         for (int c = 0; c < int(cc->components().size()); ++c)
           if (cc->components()[c].area >= minZonePx)
-            cc->paint(lab, c, ++nextLabel);
+            cc->paint(lab, c, allocateLabel());
       } else {
         cv::Mat1i ul;
         cv::Mat ust, uc;
         const int nu = connectedComponentsWithStatsST(unreached, ul, ust, uc, 8, CV_32S);
-        std::vector<int> remap(nu, 0);
+        std::vector<Label> remap(nu, 0);
         for (int c = 1; c < nu; ++c)
-          if (ust.at<int>(c, cv::CC_STAT_AREA) >= minZonePx) remap[c] = ++nextLabel;
+          if (ust.at<int>(c, cv::CC_STAT_AREA) >= minZonePx) remap[c] = allocateLabel();
         for (int y = 0; y < rows; ++y) {
           const auto *src = ul.ptr<int>(y);
-          auto *dst = lab.ptr<int>(y);
+          auto *dst = lab.template ptr<Label>(y);
           for (int x = 0; x < cols; ++x) if (remap[src[x]]) dst[x] = remap[src[x]];
         }
       }
@@ -506,7 +518,7 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     for (const auto &[o, b] : border)
       if (b > best) { best = b; target = o; }
     for (int y = 0; y < rows; ++y) {
-      auto *p = lab.ptr<int>(y);
+      auto *p = lab.template ptr<Label>(y);
       for (int x = 0; x < cols; ++x) if (p[x] == smallest) p[x] = target;
     }
   }
@@ -546,7 +558,7 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       // create components; foreground ordering stays the same as full-map.
       const cv::Rect roi = clearance_growth::alignedComponentRoi(bounds[zid], lab.size());
       if (roi.empty()) continue;
-      cv::Mat1i zoneLabels = lab(roi);
+      cv::Mat_<Label> zoneLabels = lab(roi);
       const cv::Mat1b zoneRoi = zoneLabels == zid;
       const compact_distance::View distRoi{dist, roi};
       cv::Mat1i part;
@@ -613,11 +625,11 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
       for (int q = 1; q <= nparts; ++q)
         if (present[q]) qs.push_back(q);
       // Preserve the old ascending part-ID order and paint in one scan.
-      std::vector<int> partIds(nparts + 1, 0);
-      for (size_t i = 1; i < qs.size(); ++i) partIds[qs[i]] = ++nextLabel;
+      std::vector<Label> partIds(nparts + 1, 0);
+      for (size_t i = 1; i < qs.size(); ++i) partIds[qs[i]] = allocateLabel();
       for (int y = 0; y < roi.height; ++y) {
         const auto *p = part.ptr<int>(y);
-        auto *z = zoneLabels.ptr<int>(y);
+        auto *z = zoneLabels.template ptr<Label>(y);
         for (int x = 0; x < roi.width; ++x) if (partIds[p[x]]) z[x] = partIds[p[x]];
       }
     }
@@ -637,7 +649,7 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     zones.emplace_back(byId[id] + 1, lab.size());
   }
   for (int y = 0; y < rows; ++y) {
-    const int *row = lab.ptr<int>(y);
+    const Label *row = lab.template ptr<Label>(y);
     for (int x = 0; x < cols;) {
       const int id = row[x], begin = x++;
       while (x < cols && row[x] == id) ++x;
@@ -665,4 +677,20 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   }
   labels.numLabels = static_cast<int>(zones.size()) + 1;
   return zones;
+}
+
+} // namespace
+
+std::vector<ZoneMask>
+segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
+                             const SegmentationParams &params)
+{
+  // Try the narrow, exact label representation only when its savings are
+  // material. Overflow (including late splits) restarts in the wide type.
+  // The old 32-bit implementation remains the exact fallback.
+  if (srcBinary.total() >= 1024U * 1024U) {
+    try { return segmentWithLabelType<short>(srcBinary, labels, params); }
+    catch (const LabelCapacityExceeded &) {}
+  }
+  return segmentWithLabelType<int>(srcBinary, labels, params);
 }
