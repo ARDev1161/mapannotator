@@ -18,6 +18,7 @@
 #include "mapgraph/zone_graph_draw.hpp"
 #include "segmentation/endpoints.h"
 #include "segmentation/clearance_growth.hpp"
+#include "segmentation/component_roi.hpp"
 #include "segmentation/zoneclassifier.h"
 #include "utils.hpp"
 
@@ -901,7 +902,8 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
   // fronts meet at the narrowest point between two cores.
   static const int dx8[8] = {1, -1, 0, 0, 1, 1, -1, -1};
   static const int dy8[8] = {0, 0, 1, -1, 1, -1, 1, -1};
-  auto flood = [&](cv::Mat1i &l, const cv::Mat1b &area) {
+  auto flood = [&](cv::Mat1i &l, const cv::Mat1b &area, const cv::Mat1f &distance) {
+    const int rows = l.rows, cols = l.cols;
     struct Item { float d; int idx; int label; bool operator<(const Item &o) const { return d < o.d; } };
     std::priority_queue<Item> pq;
     auto pushNeighbours = [&](int y, int x, int label) {
@@ -909,7 +911,7 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
         const int ny = y + dy8[k], nx = x + dx8[k];
         if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
         if (!area(ny, nx) || l(ny, nx)) continue;
-        pq.push({dist(ny, nx), ny * cols + nx, label});
+        pq.push({distance(ny, nx), ny * cols + nx, label});
       }
     };
     for (int y = 0; y < rows; ++y)
@@ -975,22 +977,35 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
     const int subCorePx = std::max(1, static_cast<int>(std::lround(2.0 / px2)));
     const int splitSteps = std::max(1, static_cast<int>(std::lround(params.splitWindowM / res / 2.0)));
     std::vector<int> big;
+    std::vector<cv::Rect> bounds(static_cast<size_t>(nextLabel) + 1);
     {
       std::unordered_map<int, int> area;
       for (int y = 0; y < rows; ++y)
         for (int x = 0; x < cols; ++x)
-          if (int l = lab(y, x)) ++area[l];
+          if (int l = lab(y, x)) {
+            ++area[l];
+            auto &b = bounds[l];
+            if (b.empty()) b = cv::Rect(x, y, 1, 1);
+            else {
+              const int right = std::max(b.x + b.width, x + 1);
+              const int bottom = std::max(b.y + b.height, y + 1);
+              b.x = std::min(b.x, x);
+              b.y = std::min(b.y, y);
+              b.width = right - b.x;
+              b.height = bottom - b.y;
+            }
+          }
       for (const auto &[l, a] : area)
         if (a >= splitMinPx) big.push_back(l);
     }
     for (int zid : big) {
-      const cv::Mat1b zone = lab == zid;
-      // The full-map dilation is masked back to the zone after every step.
-      // Outside this bounding rectangle all values would stay zero, so the
-      // same nonnegative maximum can be computed on the isolated ROI.
-      const cv::Rect roi = cv::boundingRect(zone);
+      // Preserve the 2x2 block alignment of OpenCV's default 8-connected
+      // component scan, including odd image borders. Empty padding does not
+      // create components; foreground ordering stays the same as full-map.
+      const cv::Rect roi = clearance_growth::alignedComponentRoi(bounds[zid], lab.size());
       if (roi.empty()) continue;
-      const cv::Mat1b zoneRoi = zone(roi);
+      cv::Mat1i zoneLabels = lab(roi);
+      const cv::Mat1b zoneRoi = zoneLabels == zid;
       const cv::Mat1f distRoi = dist(roi);
       const cv::Mat1b outside = zoneRoi == 0;
       cv::Mat Wz, g;
@@ -1002,18 +1017,15 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
         Wz.setTo(0.0f, outside);
       }
       const cv::Mat1f Wzf = Wz;
-      // Retain the full-size seed mask for identical connected-component
-      // ordering and all subsequent existing logic.
-      cv::Mat1b sub(rows, cols, uchar(0));
-      cv::Mat1b subRoi = sub(roi);
+      cv::Mat1b subRoi(roi.height, roi.width, uchar(0));
       for (int y = 0; y < roi.height; ++y)
         for (int x = 0; x < roi.width; ++x)
           if (zoneRoi(y, x) && distRoi(y, x) > 2.0f && Wzf(y, x) > 0.0f &&
               distRoi(y, x) > params.clearanceCutRatio * Wzf(y, x))
             subRoi(y, x) = 255;
       cv::Mat sl, sst, sc;
-      const int ns = connectedComponentsWithStatsST(sub, sl, sst, sc, 8, CV_32S);
-      cv::Mat1i part(rows, cols, 0);
+      const int ns = connectedComponentsWithStatsST(subRoi, sl, sst, sc, 8, CV_32S);
+      cv::Mat1i part(roi.height, roi.width, 0);
       int nparts = 0;
       for (int c = 1; c < ns; ++c) {
         if (sst.at<int>(c, cv::CC_STAT_AREA) < subCorePx) continue;
@@ -1021,12 +1033,12 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
         part.setTo(nparts, sl == c);
       }
       if (nparts < 2) continue;
-      flood(part, zone);
+      flood(part, zoneRoi, distRoi);
       // merge parts below splitMinPartM2 into the neighbour with the longest border
       for (;;) {
         std::unordered_map<int, int> pa;
-        for (int y = 0; y < rows; ++y)
-          for (int x = 0; x < cols; ++x)
+        for (int y = 0; y < roi.height; ++y)
+          for (int x = 0; x < roi.width; ++x)
             if (int q = part(y, x)) ++pa[q];
         if (pa.size() < 2) break;
         int smallest = 0, sa = minPartPx;
@@ -1034,12 +1046,12 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
           if (a < sa) { smallest = q; sa = a; }
         if (!smallest) break;
         std::unordered_map<int, int> border;
-        for (int y = 0; y < rows; ++y)
-          for (int x = 0; x < cols; ++x) {
+        for (int y = 0; y < roi.height; ++y)
+          for (int x = 0; x < roi.width; ++x) {
             if (part(y, x) != smallest) continue;
             for (int k = 0; k < 4; ++k) {
               const int ny = y + dy8[k], nx = x + dx8[k];
-              if (ny < 0 || nx < 0 || ny >= rows || nx >= cols) continue;
+              if (ny < 0 || nx < 0 || ny >= roi.height || nx >= roi.width) continue;
               const int o = part(ny, nx);
               if (o && o != smallest) ++border[o];
             }
@@ -1049,24 +1061,26 @@ segmentByNormalizedClearance(const cv::Mat1b &srcBinary, LabelsInfo &labels,
           if (b > best) { best = b; target = o; }
         part.setTo(target, part == smallest);
       }
+      std::vector<uchar> present(static_cast<size_t>(nparts) + 1, 0);
+      for (int y = 0; y < roi.height; ++y)
+        for (int x = 0; x < roi.width; ++x)
+          if (int q = part(y, x)) present[q] = 1;
       std::vector<int> qs;
-      for (int y = 0; y < rows; ++y)
-        for (int x = 0; x < cols; ++x)
-          if (int q = part(y, x)) qs.push_back(q);
-      std::sort(qs.begin(), qs.end());
-      qs.erase(std::unique(qs.begin(), qs.end()), qs.end());
+      for (int q = 1; q <= nparts; ++q)
+        if (present[q]) qs.push_back(q);
       for (size_t i = 1; i < qs.size(); ++i)   // the first part keeps the zone id
-        lab.setTo(++nextLabel, part == qs[i]);
+        zoneLabels.setTo(++nextLabel, part == qs[i]);
     }
   }
 
   // Compact labels, build masks and one centroid per zone (kept inside the zone).
-  std::vector<int> ids;
+  std::vector<uchar> present(static_cast<size_t>(nextLabel) + 1, 0);
   for (int y = 0; y < rows; ++y)
     for (int x = 0; x < cols; ++x)
-      if (int l = lab(y, x)) ids.push_back(l);
-  std::sort(ids.begin(), ids.end());
-  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+      if (int l = lab(y, x)) present[l] = 1;
+  std::vector<int> ids;
+  for (int id = 1; id <= nextLabel; ++id)
+    if (present[id]) ids.push_back(id);
 
   std::vector<ZoneMask> zones;
   labels = LabelsInfo{};
