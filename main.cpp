@@ -204,14 +204,14 @@ int main(int argc, char** argv) try
     validateSegmentationMethod(method ? method : "clearance");
     segParams.resolution = mapInfo.resolution;
 
-    const auto unknown = unknown_preview::pgmMask(raw8u);
+    cv::Mat1b unknown; // allocated only for outputs/filters that consume it
     LabelsInfo labels;
     std::vector<ZoneMask> zones;
     // Separate, fully observed rooms: the crop keeps only the largest one,
     // so recover the others first (a no-op on ordinary maps).
-    auto detached = disconnected_rooms::recover(raw8u, unknown, rank,
+    auto detached = disconnected_rooms::recover(raw8u, cv::Mat1b{}, rank,
               {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, alignmentAngle,
-              mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams);
+              mapInfo.resolution, segmenterConfig.denoiseConfig.compInMinAreaM2, segParams, true);
     if (detached) {
         cropInfo = detached->crop;
         rank = std::move(detached->rank);
@@ -224,6 +224,7 @@ int main(int argc, char** argv) try
         zones = segmentByNormalizedClearance(rank, labels, segParams);
     }
     if (!zoneFilters.empty()) {
+        unknown = unknown_preview::pgmMask(raw8u);
         const auto ctx = zone_filters::Context::fromMap(cv::Mat1b(raw8u >= 250), unknown, alignmentAngle,
             {cropInfo.left, cropInfo.top, rank.cols, rank.rows}, mapInfo.resolution);
         for (const auto& r : zoneFilters.apply(zones, labels, ctx))
@@ -250,6 +251,7 @@ int main(int argc, char** argv) try
                snapshot ? &snapshot->tracker : nullptr, graphFiles);
 
     if (overlay) {
+        if (unknown.empty()) unknown = unknown_preview::pgmMask(raw8u);
         // Отрисовка графа связности поверх кадрированного/выравненного изображения
         cv::Mat vis = renderZonesOverlay(zones, aligned, cropInfo, 0.65);
         mapping::drawZoneGraphOnMap(graph, vis, mapInfo);

@@ -12,6 +12,11 @@ int main() {
     auto recover = [&](double alignment = 0.0) {
         return disconnected_rooms::recover(raw, unknown, rank, a, alignment, .05, .5, params);
     };
+    auto pgm_recover = [&]() {
+        return disconnected_rooms::recover(raw, cv::Mat1b{}, rank, a, 0., .05, .5, params, true);
+    };
+    const auto pgm_result = pgm_recover();
+    CV_Assert(pgm_result && pgm_result->zones.size() == 2);
     const auto result = recover();
     CV_Assert(result && result->zones.size() == 2);
     CV_Assert(result->labels.centroids.at(1) == cv::Point(a.width/2, a.height/2));
@@ -23,6 +28,9 @@ int main() {
     unknown(a.y-1, a.x+3) = 255;
     CV_Assert(!recover());
     unknown(a.y-1, a.x+3) = 0;
+    raw(a.y-1, a.x+3) = 205;
+    CV_Assert(!pgm_recover());
+    raw(a.y-1, a.x+3) = 0;
     params.seedClearancePx = 20;
     CV_Assert(!recover());
     params.seedClearancePx = 0;

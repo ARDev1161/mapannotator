@@ -2,6 +2,7 @@
 
 #include "map_processing.hpp"
 #include "segmentation/segmentation.hpp"
+#include "unknown_preview.hpp"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -21,13 +22,26 @@ struct Recovery {
 inline std::optional<Recovery> recover(
     const cv::Mat1b& raw, const cv::Mat1b& unknown, const cv::Mat1b& stock_rank,
     const cv::Rect& stock_roi, double alignment_degrees, double resolution,
-    double min_area_m2, const SegmentationParams& params)
+    double min_area_m2, const SegmentationParams& params, bool pgm_unknown_from_raw = false)
 {
     if (alignment_degrees != 0 || !std::isfinite(resolution) || resolution <= 0 ||
-        raw.size() != unknown.size() || stock_rank.empty() ||
+        (!pgm_unknown_from_raw && raw.size() != unknown.size()) || stock_rank.empty() ||
         stock_roi.size() != stock_rank.size() ||
         static_cast<size_t>(cv::countNonZero(stock_rank)) != stock_rank.total())
         return std::nullopt;
+
+    // PGM explicitly encodes unknown cells as 205. Query only the small
+    // candidate rectangles/rims, with no full-size mask. ROS callers use
+    // their original unknown-cell mask because the binary map loses -1.
+    auto hasUnknown = [&](const cv::Rect& roi) {
+        if (!pgm_unknown_from_raw) return cv::countNonZero(unknown(roi)) != 0;
+        for (int y = roi.y; y < roi.br().y; ++y) {
+            const auto* row = raw.ptr<uchar>(y);
+            for (int x = roi.x; x < roi.br().x; ++x)
+                if (row[x] == unknown_preview::kUnknownGray) return true;
+        }
+        return false;
+    };
 
     // Avoid a component-label raster on maps with no measured free cell
     // outside the existing crop. The overhead on the normal path stays bounded.
@@ -53,7 +67,7 @@ inline std::optional<Recovery> recover(
             s[cv::CC_STAT_AREA] != room.area() ||
             room.area() * resolution * resolution < min_area_m2 ||
             params.seedClearancePx > (std::min(room.width, room.height) - 1) / 2.0 ||
-            cv::countNonZero(unknown(room)) != 0)
+            hasUnknown(room))
             return std::nullopt;
         if (room == stock_roi)
             retained_stock = true;
@@ -67,7 +81,7 @@ inline std::optional<Recovery> recover(
             {room.br().x, room.y, 1, room.height},
         };
         for (const auto& strip : rim)
-            if (cv::countNonZero(unknown(strip)) || cv::countNonZero(raw(strip) > 65))
+            if (hasUnknown(strip) || cv::countNonZero(raw(strip) > 65))
                 return std::nullopt;
 
         bounds |= room;
