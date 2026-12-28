@@ -44,7 +44,7 @@ def fixture(large, unknown_rim=False):
     return msg
 
 
-def run(node, binary, msg, mode, tag, tracking=False):
+def run(node, binary, msg, mode, tag, tracking=False, min_width=0.0):
     prefix = '/memtest_' + tag
     latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                          reliability=ReliabilityPolicy.RELIABLE)
@@ -62,6 +62,8 @@ def run(node, binary, msg, mode, tag, tracking=False):
                 '-p', 'rc_agent_topic:='+prefix+'/zones',
                 '-p', 'segmentation_topic:='+prefix+'/image',
                 '-p', 'min_period_s:=0.0', '-p', 'diagnostics.overlay:='+str(mode).lower()]
+        if min_width:
+            args += ['-p', 'graph.min_passage_width_m:='+str(min_width)]
         if tracking:
             args += ['-p', 'tracking.enabled:=true', '-p', 'tracking.map_id:=parity',
                      '-p', 'tracking.path:=zones.json']
@@ -127,6 +129,24 @@ def main():
             on = run(node, binary, msg, True, f'case{i}_on', tracking)
             off = run(node, binary, msg, False, f'case{i}_off', tracking)
             assert on[:2] == off[:2], f'case {i}: PDDL or semantic JSON changed'
+            zones = json.loads(on[1])['zones']
+            ids = {z['id'] for z in zones}
+            for z in zones:
+                assert z['area_m2'] > 0 and z['perimeter_m'] > 0
+                assert z['contours'] and any(not c['is_hole'] for c in z['contours'])
+                for passage in z['passages']:
+                    assert passage['to_id'] in ids and passage['to_id'] != z['id']
+                    assert passage['width_m'] > 0 and len(passage['chain_code']) >= 2
+            if i == 2:
+                assert any(z['passages'] for z in zones), 'expected an observed opening in large fixture'
+                # The middle wall has a 24-cell (1.20 m) opening. Test
+                # the graph-only diameter parameter through the real ROS API.
+                _, narrow_json, _ = run(node, binary, msg, False, 'width_gate', min_width=1.30)
+                narrow_zones = json.loads(narrow_json)['zones']
+                assert {z['id'] for z in narrow_zones} == ids
+                assert not any(z['passages'] for z in narrow_zones), 'narrow portal was retained'
+
+
             if baseline:
                 base_on = run(node, baseline, msg, True, f'case{i}_base_on', tracking)
                 base_off = run(node, baseline, msg, False, f'case{i}_base_off', tracking)

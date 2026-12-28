@@ -20,6 +20,7 @@
 #include "utils.hpp"
 #include "map_processing.hpp"
 #include "map_pipeline.hpp"
+#include "mapgraph/observed_free.hpp"
 #include "tracking/geometry.hpp"
 #include "tracking/enclosures.hpp"
 #include "tracking/snapshot.hpp"
@@ -47,6 +48,7 @@ int main(int argc, char** argv) try
 
     double seedClearanceMeters = 0.0;
     double seedClearancePx = 0.0;
+    double graphMinPassageWidthM = 0.0;
 
     // Загружаем YAML-конфигурацию
     YAML::Node config;
@@ -102,6 +104,15 @@ int main(int argc, char** argv) try
         else if (robotNode["diameter"])
             seedClearanceMeters = 0.5 * robotNode["diameter"].as<double>();
     }
+
+    if (const auto g=config["graph"]; g && g["min_passage_width_m"])
+        graphMinPassageWidthM = g["min_passage_width_m"].as<double>();
+    else if (const auto robot=config["robot"]; robot) {
+        if (robot["diameter"]) graphMinPassageWidthM=robot["diameter"].as<double>();
+        else if (robot["radius"]) graphMinPassageWidthM=2.*robot["radius"].as<double>();
+    }
+    if (!std::isfinite(graphMinPassageWidthM) || graphMinPassageWidthM < 0.)
+        throw std::invalid_argument("invalid graph.min_passage_width_m");
 
     // Определяем имя map.yaml: то же, что и pgmFile, только с расширением .yaml
     std::string mapYamlFile = pgmFile.substr(0, pgmFile.find_last_of('.')) + ".yaml";
@@ -184,6 +195,7 @@ int main(int argc, char** argv) try
                                                        aligned);
     // Full raw-raster frame; recoverEnclosures below works on the unrotated map.
     const auto sourceMap = mapInfo;
+    const mapping::ObservedFree observedRaw(cv::Mat1b(raw8u),250);
 
     showMatDebug("aligned Map", aligned);
 
@@ -305,7 +317,8 @@ int main(int argc, char** argv) try
 
     // Генерация графа связности зон
     ZoneGraph graph;
-    buildGraph(graph, zones, mapInfo, labels.centroids,
+    const mapping::ObservedView observed(observedRaw, alignmentAngle, {cropInfo.left,cropInfo.top});
+    buildGraph(graph, zones, mapInfo, labels.centroids, observed, graphMinPassageWidthM,
                snapshot ? &snapshot->tracker : nullptr, graphFiles);
 
     if (overlay) {

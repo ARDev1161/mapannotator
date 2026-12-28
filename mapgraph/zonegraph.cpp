@@ -28,7 +28,8 @@ ZoneNode::ZoneNode(ZoneId id,
     , label_{std::move(label)}
 {}
 
-void ZoneNode::addPassage(const NodePtr& neighbour, double width_m)
+void ZoneNode::addPassage(const NodePtr& neighbour, double width_m,
+                          const std::vector<cv::Point2d>& chain_code)
 {
     /* search existing entry */
     for (auto& p : passages_)
@@ -37,10 +38,11 @@ void ZoneNode::addPassage(const NodePtr& neighbour, double width_m)
         if (sp && sp->id() == neighbour->id())
         {
             p.widths_m.push_back(width_m);
+            p.chain_codes.push_back(chain_code);
             return;
         }
     }
-    passages_.push_back({neighbour, {width_m}});
+    passages_.push_back({neighbour, {width_m}, {chain_code}});
 }
 
 void ZoneNode::removePassageTo(const NodePtr& neighbour, double width_m)
@@ -62,9 +64,12 @@ void ZoneNode::removePassageTo(const NodePtr& neighbour, double width_m)
                     return true; // erase whole passage
                 }
 
-                p.widths_m.erase(std::remove_if(p.widths_m.begin(), p.widths_m.end(),
-                                               [&](double w){ return isClose(w,width_m); }),
-                                 p.widths_m.end());
+                for (size_t i=p.widths_m.size(); i>0; --i) {
+                    if (isClose(p.widths_m[i-1],width_m)) {
+                        p.widths_m.erase(p.widths_m.begin()+i-1);
+                        p.chain_codes.erase(p.chain_codes.begin()+i-1);
+                    }
+                }
                 return p.widths_m.empty();
 
             }),
@@ -81,7 +86,9 @@ ZoneFeatures ZoneNode::features() const noexcept
           : 0.0;
 
     /* AR вычисляем по bbox, если он есть */
-    if (bbox_)
+    if (aspect_ratio_)
+        f.AR = *aspect_ratio_;
+    else if (bbox_)
     {
         double w = bbox_->width();
         double h = bbox_->height();
@@ -142,12 +149,18 @@ bool ZoneGraph::removeNode(ZoneId id)
 
 bool ZoneGraph::connectZones(ZoneId a, ZoneId b, double width_m)
 {
+    return connectZones(a,b,width_m,{});
+}
+
+bool ZoneGraph::connectZones(ZoneId a, ZoneId b, double width_m,
+                             const std::vector<cv::Point2d>& chain_code)
+{
     auto na = getNode(a);
     auto nb = getNode(b);
     if (!na || !nb) return false;
 
-    na->addPassage(nb, width_m);
-    nb->addPassage(na, width_m);
+    na->addPassage(nb, width_m, chain_code);
+    nb->addPassage(na, width_m, chain_code);
     return true;
 }
 

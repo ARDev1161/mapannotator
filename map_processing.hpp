@@ -75,6 +75,8 @@ std::vector<ZoneMask> segmentByNormalizedClearancePacked(cv::Mat1b owned,
                                                          LabelsInfo &labels,
                                                          const SegmentationParams &params);
 
+namespace mapping { class ObservedView; }
+
 /**
  * @brief Build a ZoneGraph from segmented zones and their label raster.
  *
@@ -88,6 +90,7 @@ void buildGraph(mapping::ZoneGraph &graphOut,
                 const std::vector<ZoneMask> &zones,
                 const MapInfo & mapParams,
                 const std::unordered_map<int, cv::Point> &centroids,
+                const mapping::ObservedView& observed, double minPassageWidthM,
                 tracking::Tracker* tracker = nullptr, bool graphFiles = false);
 
 /**

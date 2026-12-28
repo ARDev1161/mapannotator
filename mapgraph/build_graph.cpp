@@ -1,7 +1,8 @@
 #include "../map_processing.hpp"
 #include "zone_graph_dot.hpp"
 #include "zone_graph_draw.hpp"
-#include "../segmentation/zone_adjacency.hpp"
+#include "rle_zone_geometry.hpp"
+#include "rle_portals.hpp"
 #include "../segmentation/zoneclassifier.h"
 #include "../utils.hpp"
 
@@ -58,39 +59,22 @@ static void annotateGraph(ZoneGraph &graph, const std::string &rulefile, trackin
 //--------------------------------------------------------------------------
 void buildGraph(ZoneGraph &graphOut, const std::vector<ZoneMask> &zones,
                 const MapInfo &mapParams,
-                const std::unordered_map<int, cv::Point> &centroids, tracking::Tracker* tracker, bool graphFiles) {
-  auto add = [&](ZoneId id, ZoneType t, cv::Point2d c, double area,
-                 double perimeter) {
-    graphOut.addNode(id, t, area, perimeter, c,
-                               {{{c.x - 0.5, c.y - 0.5},
-                                 {c.x + 0.5, c.y - 0.5},
-                                 {c.x + 0.5, c.y + 0.5},
-                                 {c.x - 0.5, c.y + 0.5}}});
-  };
-
-  std::unordered_map<int, std::vector<int>> zoneGraph =
-      zone_adjacency::fromRuns(zones, cv::Size(mapParams.width, mapParams.height), true);
-
-  // Assume map resolution is 5 cm per pixel ⇒ area per pixel = 0.05 × 0.05 m².
-  const double kAreaPerPixel = tracker ? mapParams.resolution * mapParams.resolution : 0.05 * 0.05;
-
+                const std::unordered_map<int, cv::Point> &centroids,
+                const ObservedView& observed, double minPassageWidthM,
+                tracking::Tracker* tracker, bool graphFiles) {
   auto zoneIndex = buildZoneIndex(zones);
-
-  // Создаем ноды графа
-  for (auto centroid : centroids) {
-    // размещаем вершины (координаты в «метрах»)
-    add(centroid.first, ZoneType{}, pixelToWorld(centroid.second, mapParams),
-        (zoneIndex[centroid.first] ? zoneIndex[centroid.first]->area() * kAreaPerPixel : 0.0), 10);
-
-    // строим рёбра
-    // std::cerr << "Zone " << std::to_string(centroid.first) << centroid.second
-              // << " neighbours:";
-    for (auto neighbour : zoneGraph[centroid.first]) {
-      // std::cerr << ' ' << neighbour;
-      graphOut.connectZones(centroid.first, neighbour, 1.4);
-    }
-    // std::cerr << '\n';
+  for (const auto& [id,centroid] : centroids) {
+    const auto it=zoneIndex.find(id);
+    if(it==zoneIndex.end()) throw std::runtime_error("centroid without zone mask");
+    auto geometry=rle_zone_geometry::measure(*it->second,mapParams);
+    auto node=graphOut.addNode(id,ZoneType{},geometry.area_m2,geometry.perimeter_m,
+        pixelToWorld(centroid,mapParams),std::move(geometry.rings),
+        AABB{geometry.min,geometry.max});
+    node->setAspectRatio(geometry.aspect_ratio);
   }
+  // Process each measured portal once; equal-width openings are distinct.
+  for(const auto& portal:rle_portals::measure(zones,mapParams,observed,minPassageWidthM))
+    graphOut.connectZones(portal.a,portal.b,portal.width_m,portal.chain_code);
 
   auto locateRules = []() -> std::string {
     namespace fs = std::filesystem;

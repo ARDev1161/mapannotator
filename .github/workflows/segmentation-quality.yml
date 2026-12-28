@@ -59,7 +59,9 @@ jobs:
             cmake --build "$RUNNER_TEMP/build-$side/bin" -j2
           }
           build HEAD candidate
-          if [[ "${GITHUB_REF_NAME}" == fix/map-* || "${GITHUB_HEAD_REF:-}" == fix/map-* ]] ||
+          if [[ "${GITHUB_HEAD_REF:-}" == fix/rle-metric-graph ]]; then
+            build "${{ github.event.pull_request.base.sha }}" reference
+          elif [[ "${GITHUB_REF_NAME}" == fix/map-* || "${GITHUB_HEAD_REF:-}" == fix/map-* ]] ||
              git diff --quiet "$REFERENCE_SHA" HEAD -- . ':!quality' ':!.github/workflows/segmentation-quality.yml'; then
             build "$REFERENCE_SHA" reference
           fi

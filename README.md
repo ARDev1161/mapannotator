@@ -81,6 +81,37 @@ remain supported.
 The historical [comparison with the paper](docs/comparison_2303_vs_mapannotator.md)
 describes an earlier implementation, not the current production algorithm.
 
+## Metric geometry and observed openings
+
+Zone area and digital perimeter (including holes) are measured directly from
+the final RLE labels at the actual map resolution. Closed metric cell-edge rings
+represent exterior boundaries, holes and disconnected islands; aspect ratio
+comes from the oriented bounding rectangle rather than an axis-aligned box.
+No segmentation or persistent ID is modified by graph geometry.
+
+A passage must have a shared cell face, with original observations free on both
+sides (PGM intensity ≥250 or ROS occupancy exactly 0). Unknown cells cannot
+create graph edges. Distinct connected openings between the same two zones
+remain distinct even if their widths are equal. Width is a conservative sampled
+local crossing diameter, bounded by the endpoint span and measured against
+original blocked cell squares using compact observed-free row runs or a
+bit-packed fallback. It is not a guarantee of a navigable route throughout a
+zone or collision-free motion for arbitrary robot footprints; Nav2 still
+validates the actual path.
+
+Set `graph.min_passage_width_m` in ROS 2 or in CLI YAML under `graph:` to omit
+openings narrower than a circular footprint diameter. Default 0 measures every
+observed opening without assuming a robot size. CLI also accepts existing
+`robot.diameter` or twice `robot.radius` as a fallback graph setting.
+
+The RC Agent JSON retains its existing `chain_code` (largest external contour)
+and `passages: [{to_id, chain_code}]` shape. Each passage now describes the
+actual opening in metric world coordinates, not a centroid-to-centroid line.
+Additive fields `width_m`, `area_m2`, `perimeter_m` and
+`contours: [{is_hole, chain_code}]` expose the full geometry. Existing clients
+ignore unknown fields; displaying all rings over protobuf requires a compatible
+consumer schema extension.
+
 ## Dependencies
 
 The application depends on [OpenCV](https://opencv.org/) and

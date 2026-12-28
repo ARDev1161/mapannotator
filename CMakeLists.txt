@@ -29,6 +29,7 @@ endif()
 set(ZONEGRAPH_SRC
     tracking/tracker.cpp tracking/geometry.cpp tracking/snapshot.cpp
     mapgraph/zonegraph.hpp mapgraph/zonegraph.cpp mapgraph/build_graph.cpp
+    mapgraph/rle_zone_geometry.cpp mapgraph/rle_portals.cpp mapgraph/agent_zone_info.cpp
     mapgraph/zoneconfig.hpp
     mapgraph/zone_graph_dot.hpp mapgraph/zone_graph_draw.hpp
     mapgraph/typeregistry.h mapgraph/typeregistry.cpp
@@ -171,6 +172,24 @@ if(BUILD_TESTING)
     add_executable(test_map_input quality/test_map_input.cpp)
     target_include_directories(test_map_input PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME map_input COMMAND test_map_input)
+    add_executable(test_rle_zone_geometry quality/test_rle_zone_geometry.cpp)
+    target_link_libraries(test_rle_zone_geometry PRIVATE mapannotator_core)
+    add_test(NAME rle_zone_geometry COMMAND test_rle_zone_geometry)
+    add_executable(test_observed_free quality/test_observed_free.cpp)
+    target_link_libraries(test_observed_free PRIVATE mapannotator_core)
+    add_test(NAME observed_free COMMAND test_observed_free)
+    add_executable(test_rle_portals quality/test_rle_portals.cpp)
+    target_link_libraries(test_rle_portals PRIVATE mapannotator_core)
+    add_test(NAME rle_portals COMMAND test_rle_portals)
+    add_executable(test_metric_graph quality/test_metric_graph.cpp)
+    target_link_libraries(test_metric_graph PRIVATE mapannotator_core)
+    add_test(NAME metric_graph COMMAND test_metric_graph)
+    set_tests_properties(metric_graph PROPERTIES ENVIRONMENT "MAPANNOTATOR_RULES_PATH=${CMAKE_CURRENT_SOURCE_DIR}/config/rules.yaml")
+    if(MAPANNOTATOR_PYTHON3_EXECUTABLE)
+        add_test(NAME metric_json COMMAND ${MAPANNOTATOR_PYTHON3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/quality/check_metric_json.py $<TARGET_FILE:test_metric_graph>)
+        set_tests_properties(metric_json PROPERTIES ENVIRONMENT "MAPANNOTATOR_RULES_PATH=${CMAKE_CURRENT_SOURCE_DIR}/config/rules.yaml")
+    endif()
     add_executable(test_map_pipeline quality/test_map_pipeline.cpp)
     target_link_libraries(test_map_pipeline PRIVATE mapannotator_core)
     add_test(NAME map_pipeline COMMAND test_map_pipeline)
