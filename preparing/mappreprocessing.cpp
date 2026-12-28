@@ -1,4 +1,5 @@
 #include "mappreprocessing.hpp"
+#include "tiled_unknown.hpp"
 
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
@@ -238,6 +239,16 @@ static cv::Mat unknownRegionsDissolutionImpl(const cv::Mat& src, bool copyUnchan
         return dst;
     }
 
+    // The full-image path has a mask, a float distance raster, an
+    // internal OpenCV distance scratch raster, and the gray-only values.
+    // Bound the ordinary working set before selecting the equivalent
+    // adaptive-halo algorithm for larger inputs.
+    constexpr size_t scratchBudget = 32 * 1024 * 1024;
+    if (9ULL * src.total() + 4ULL * grayCount > scratchBudget) {
+        cv::Mat1b dst = tiled_unknown::dissolveMixed(src);
+        showMatDebug("dst", dst);
+        return dst;
+    }
     cv::Mat1b scratch;
     cv::Mat1f distance;
     cv::compare(src, BLACK, scratch, cv::CMP_GT);

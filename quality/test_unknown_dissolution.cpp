@@ -1,4 +1,5 @@
 #include "../preparing/mappreprocessing.hpp"
+#include "../preparing/tiled_unknown.hpp"
 #include <random>
 #include <stdexcept>
 #include <iostream>
@@ -25,13 +26,16 @@ int main(){
         if(i%7==0)for(auto& v:parent)v=rng()%2?0:255;
         cv::Mat1b src=parent(cv::Rect(1,1,parent.cols-2,parent.rows-2));
         auto original=parent.clone();
+        auto expected=reference(src);
         auto actual=MapPreprocessing::unknownRegionsDissolution(src);
-        if(cv::countNonZero(actual!=reference(src))||cv::countNonZero(parent!=original))
+        auto tiled=tiled_unknown::dissolve(src,32);
+        if(cv::countNonZero(actual!=expected)||cv::countNonZero(tiled!=expected)||cv::countNonZero(parent!=original))
             throw std::runtime_error("unknown dissolution parity");
     }
     for (int size : {512,1024,2048}) {
         cv::Mat1b src(size,size,uchar(205));src(2,3)=0;src(size-3,size-6)=255;
-        if(cv::countNonZero(MapPreprocessing::unknownRegionsDissolution(src)!=reference(src)))
+        if(cv::countNonZero(MapPreprocessing::unknownRegionsDissolution(src)!=reference(src)) ||
+           cv::countNonZero(tiled_unknown::dissolve(src,256)!=reference(src)))
             throw std::runtime_error("large sparse source parity");
     }
     std::cout<<"1500 random inputs and three large sparse inputs exact\n";
